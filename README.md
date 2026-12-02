@@ -200,14 +200,19 @@ What they don't protect against:
 
 Docker routes container traffic through the `DOCKER-USER` iptables chain. These rules let containers reach the internet but refuse new connections from them to your home network, while replies to your own browsers still flow. Replace `192.168.1.0/24` with your LAN range. Docker networks normally come from `172.16.0.0/12`; check with `docker network inspect virtual-realtor_back --format '{{(index .IPAM.Config 0).Subnet}}'` (and `_front`) and adjust `-s` if yours differ.
 
+Check the Pi's DNS server first: if `/etc/resolv.conf` lists a LAN address (often your router, or a Pi-hole), containers send their name lookups there, and the REJECT would break them. Run the commands in this order. `-I` inserts at the top of the chain, so each later line is checked before the earlier ones, and the ACCEPT lines end up before the REJECT:
+
 ```sh
+# 1. Refuse new connections from containers to the LAN.
 sudo iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.1.0/24 -m conntrack --ctstate NEW -j REJECT
-# Only if you send email through a server on your LAN (address and port are examples).
-# Run it after the line above: -I puts it first, so it is checked before the REJECT.
+# 2. Only if /etc/resolv.conf lists a LAN resolver (192.168.1.1 is an example):
+sudo iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.1.1 -p udp --dport 53 -j ACCEPT
+sudo iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.1.1 -p tcp --dport 53 -j ACCEPT
+# 3. Only if you send email through a server on your LAN (address and port are examples):
 sudo iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.1.10 -p tcp --dport 587 -j ACCEPT
 ```
 
-These rules are lost on reboot; save them with your distribution's tool (for example the `iptables-persistent` package). If name lookups fail in the containers afterwards, your DNS server is on the LAN (for example a Pi-hole): allow it the same way as the mail example, for udp and tcp port 53.
+Check the order with `sudo iptables -L DOCKER-USER -n --line-numbers`: the ACCEPT lines must be listed above the REJECT. These rules are lost on reboot; save them with your distribution's tool (for example the `iptables-persistent` package).
 
 ## How scoring works
 

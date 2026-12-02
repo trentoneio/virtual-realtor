@@ -10,7 +10,7 @@ export default function LocationsEditor({ value, onChange, error }: Props) {
   return (
     <div>
       <p className="muted">
-        List each city or ZIP, e.g. Boise, ID; Madison, WI; Portland, ME
+        One city or ZIP per row, e.g. Boise, ID or 83702. Use Add location for more.
       </p>
       {value.map((loc, i) => (
         <div className="criterion-row" key={i}>

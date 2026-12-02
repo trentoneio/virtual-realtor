@@ -10,5 +10,6 @@ RUN npm run build
 FROM nginxinc/nginx-unprivileged:1.30-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY realtor-site.conf /etc/nginx/realtor-site.conf
+COPY --chmod=755 40-realtor-hosts.sh /docker-entrypoint.d/40-realtor-hosts.sh
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080 8081

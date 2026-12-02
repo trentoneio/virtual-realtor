@@ -89,6 +89,24 @@ describe("AuthGate", () => {
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
   });
 
+  it("explains when the domain is used while login is off", async () => {
+    server({
+      "GET /api/auth/status": () => ({
+        status: 403,
+        body: {
+          detail: "Login is off. Set AUTH_ENABLED=true before using the domain.",
+        },
+      }),
+    });
+    renderGate();
+    expect(
+      await screen.findByText(
+        "Login is off. Set AUTH_ENABLED=true before using the domain.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("The app")).toBeNull();
+  });
+
   it("asks to create the login, with a hint where the code is", async () => {
     let created = false;
     const calls = server({

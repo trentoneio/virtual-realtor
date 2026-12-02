@@ -114,7 +114,9 @@ async function request<T>(
     }
     const { message, fieldErrors, code } = parseError(
       parsed,
-      `Request failed (${res.status}).`,
+      res.status === 429
+        ? "Too many attempts. Wait a minute and try again."
+        : `Request failed (${res.status}).`,
     );
     if (res.status === 401 && !path.startsWith("/api/auth/")) {
       unauthorizedHandler?.();

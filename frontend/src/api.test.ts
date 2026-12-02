@@ -30,6 +30,13 @@ async function failure(): Promise<ApiError> {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("api errors", () => {
+  it("explains a rate-limit page that has no JSON detail", async () => {
+    stubFetch(new Response("<html>429 Too Many Requests</html>", { status: 429 }));
+    const err = await failure();
+    expect(err.status).toBe(429);
+    expect(err.message).toBe("Too many attempts. Wait a minute and try again.");
+  });
+
   it("uses a string detail as the message", async () => {
     stubFetch(json({ detail: "Search not found." }, 404));
     const err = await failure();

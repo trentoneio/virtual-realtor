@@ -192,6 +192,10 @@ function SetupForm() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
+        <p className="muted auth-hint">
+          At least {MIN_PASSWORD} characters. There is no in-app password
+          change; the README explains how to reset it.
+        </p>
         <Field
           label="Confirm password"
           type="password"
@@ -208,10 +212,6 @@ function SetupForm() {
           value={code}
           onChange={(e) => setCode(e.target.value)}
         />
-        <p className="muted auth-hint">
-          At least {MIN_PASSWORD} characters. There is no in-app password
-          change; the README explains how to reset it.
-        </p>
         {message && (
           <p className="error" role="alert">
             {message}

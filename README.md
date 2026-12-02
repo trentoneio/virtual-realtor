@@ -84,7 +84,7 @@ All settings live in `.env`.
 | `ORS_BASE_URL` | `https://api.openrouteservice.org` | ORS endpoint (change only for a self-hosted ORS). |
 | `NTFY_SERVER` | `https://ntfy.sh` | ntfy server for push notifications. |
 | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | empty | Optional email notifications. |
-| `SMTP_PORT` | `587` | SMTP server port. |
+| `SMTP_PORT` | `587` | SMTP server port. Email is always sent with STARTTLS (usually port 587); implicit-TLS SMTPS on port 465 is not supported. |
 | `LISTING_REQUEST_DELAY_SECONDS` | `3.0` | Pause between listing requests. |
 | `WORKER_POLL_SECONDS` | `30` | How often the worker looks for due jobs. |
 
@@ -161,6 +161,12 @@ scripts/npm.sh install
 scripts/npm.sh run test -- --run
 scripts/npm.sh run build
 scripts/npm.sh run dev               # dev server on port 5173
+```
+
+The dev server proxies `/api` to `http://host.docker.internal:8000`, the host as seen from the npm container. Either run the API on the host on all interfaces (`uvicorn realtor.api.app:create_app --factory --host 0.0.0.0 --port 8000` from `backend/`, with `DATABASE_URL` set), or point it at the running compose stack instead:
+
+```sh
+VITE_API_TARGET=http://host.docker.internal:8095 scripts/npm.sh run dev
 ```
 
 ## Personal use

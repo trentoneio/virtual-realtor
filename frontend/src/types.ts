@@ -110,7 +110,8 @@ export interface BreakdownOut {
   weight: number;
   ignored: boolean;
   mode: "dealbreaker" | "preference" | "bonus"; // bonus: the price edge
-  failed: boolean;
+  // null: stored before the outcome was recorded (unknown, never a pass).
+  failed: boolean | null;
 }
 
 export interface CommuteOut {

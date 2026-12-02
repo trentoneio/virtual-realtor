@@ -128,10 +128,11 @@ def test_listing_fields_serialized(client, db_session, search):
     assert h["listing_id"] == lid
     assert h["payment"]["total"] == 3000.0
     assert h["breakdown"][0]["key"] == "price"
-    # Rows scored before mode/failed existed still say what they were.
+    # Rows scored before mode existed still say what they were ...
     assert h["breakdown"][0]["mode"] == "preference"
-    assert h["breakdown"][0]["failed"] is False
     assert h["breakdown"][1]["mode"] == "dealbreaker"
+    # ... but a missing outcome is unknown, never a pass.
+    assert h["breakdown"][1]["failed"] is None
     assert h["notes"] == ["note"]
     assert h["commutes"][0]["padded"] is True
     assert h["score"] == 77.5

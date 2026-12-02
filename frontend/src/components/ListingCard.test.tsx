@@ -98,6 +98,24 @@ describe("ListingCard", () => {
     await waitFor(() => expect(onStatus).toHaveBeenCalledTimes(2));
   });
 
+  it("never shows a check mark on a favorite's failed commute dealbreaker", () => {
+    const commute = {
+      key: "commute:Alex", label: "Commute (Alex)", value: 45, sub_score: null,
+      weight: 0, ignored: false, mode: "dealbreaker" as const,
+    };
+    const l = make({ status: "favorited", score: null, breakdown: [{ ...commute, failed: true }] });
+    const { unmount } = render(<ListingCard listing={l} selected onSelect={noop} onStatus={noop} />);
+    expect(screen.getByText("Dealbreaker ✗ fails")).toBeInTheDocument();
+    expect(screen.queryByText("Dealbreaker ✓")).toBeNull();
+    unmount();
+
+    // Stored before the outcome was recorded: unknown until rescored.
+    const legacy = make({ status: "favorited", score: null, breakdown: [{ ...commute, failed: null }] });
+    render(<ListingCard listing={legacy} selected onSelect={noop} onStatus={noop} />);
+    expect(screen.getByText("⚠ couldn't verify")).toBeInTheDocument();
+    expect(screen.queryByText("Dealbreaker ✓")).toBeNull();
+  });
+
   it("renders a placeholder without a photo", () => {
     render(
       <ListingCard listing={make({ photo_url: null })} selected={false} onSelect={noop} onStatus={noop} />,

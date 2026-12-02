@@ -32,6 +32,22 @@ describe("ScoreBreakdown", () => {
     expect(getByText("⚠ couldn't verify")).toBeInTheDocument();
   });
 
+  it("shows a check mark only for a known pass", () => {
+    const db = { sub_score: null, weight: 0, mode: "dealbreaker" as const, ignored: false };
+    const { getAllByText, queryByText } = render(
+      <ScoreBreakdown
+        items={[
+          // Outcome missing (stored before it was recorded).
+          { ...db, key: "a", label: "A", value: 1, failed: null },
+          // Value unknown but not flagged as ignored.
+          { ...db, key: "b", label: "B", value: null, failed: false },
+        ]}
+      />,
+    );
+    expect(getAllByText("⚠ couldn't verify")).toHaveLength(2);
+    expect(queryByText("Dealbreaker ✓")).toBeNull();
+  });
+
   it("shows the price edge as a bonus line, not a bar", () => {
     const { container, getByText } = render(
       <ScoreBreakdown

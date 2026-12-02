@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from realtor.config import Settings
 from realtor.db.jobs import enqueue
-from realtor.db.models import Job, Search
+from realtor.db.models import Job, ListingRow, Search, SearchListing
 from realtor.sources.base import SourceError
 from realtor.worker import run_loop, tick
 from realtor.worker.__main__ import configure_logging
@@ -197,6 +197,54 @@ def test_stale_running_jobs_failed_on_start(db_engine, db_session):
     assert job.status == "failed"
     assert job.error == "Worker restarted before the job finished"
     assert job.finished_at is not None
+
+
+def _scored_row(session, search, n, breakdown):
+    row = ListingRow(
+        source_id=f"src-{search.id}-{n}",
+        address=f"{n} Main St",
+        price=400_000,
+        first_seen_at=NOW,
+        last_seen_at=NOW,
+    )
+    session.add(row)
+    session.flush()
+    session.add(
+        SearchListing(
+            search_id=search.id,
+            listing_id=row.id,
+            status="favorited",
+            passed=False,
+            breakdown=breakdown,
+            first_seen_at=NOW,
+        )
+    )
+    session.commit()
+
+
+def test_start_rescores_searches_with_legacy_breakdowns(db_engine, db_session):
+    item = {
+        "key": "commute:Office",
+        "label": "Commute (Office)",
+        "value": 50,
+        "sub_score": None,
+        "weight": 0,
+        "ignored": False,
+        "mode": "dealbreaker",
+    }
+    legacy = make_search(db_session, name="A", last_quick_at=NOW, last_sweep_at=NOW)
+    current = make_search(db_session, name="B", last_quick_at=NOW, last_sweep_at=NOW)
+    _scored_row(db_session, legacy, 1, [{**item, "failed": True}])
+    _scored_row(db_session, legacy, 2, [item])  # stored before "failed"
+    _scored_row(db_session, current, 1, [{**item, "failed": True}])
+    _scored_row(db_session, current, 2, [])
+    stop = threading.Event()
+    stop.set()  # only startup work runs
+
+    run_loop(factory(db_engine), FakeSource(), FakeRouter(), settings(), stop)
+
+    queued = [(j.search_id, j.kind, j.status) for j in jobs(db_session)]
+    assert queued == [(legacy.id, "rescore", "queued")]
 
 
 def test_finish_retried_once_on_fresh_session(db_engine, db_session, monkeypatch):

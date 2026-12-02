@@ -5,12 +5,12 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from realtor.config import Settings
 from realtor.db.jobs import claim_next, enqueue, fail_stale_running, finish
-from realtor.db.models import Job, Search, utcnow
+from realtor.db.models import Job, Search, SearchListing, utcnow
 from realtor.domain.schedule import due_check
 from realtor.notify.summary import notifiers_for
 from realtor.routing.base import RoutingProvider
@@ -29,6 +29,31 @@ SessionFactory = Callable[[], Session]
 def _error_text(exc: Exception) -> str:
     # Source/routing/notify errors are already sanitized of URLs and keys.
     return f"{type(exc).__name__}: {exc}"[:MAX_ERROR_CHARS]
+
+
+# A stored breakdown item without "failed" (scored before it existed).
+_LEGACY_BREAKDOWN = text(
+    "EXISTS (SELECT 1 FROM jsonb_array_elements(search_listings.breakdown)"
+    " AS item WHERE item -> 'failed' IS NULL)"
+)
+
+
+def _backfill_breakdowns(session_factory: SessionFactory) -> int:
+    """Queue a rescore for each search with a legacy breakdown item.
+
+    Until it runs, the API reports those items' outcome as unknown.
+    Returns the number of searches queued.
+    """
+    with session_factory() as session:
+        search_ids = session.scalars(
+            select(SearchListing.search_id)
+            .where(_LEGACY_BREAKDOWN)
+            .distinct()
+            .order_by(SearchListing.search_id)
+        ).all()
+        for search_id in search_ids:
+            enqueue(session, search_id, "rescore")
+    return len(search_ids)
 
 
 def _enqueue_due(session_factory: SessionFactory, now: datetime) -> None:
@@ -146,6 +171,16 @@ def run_loop(
         stale = fail_stale_running(session, STALE_JOB_ERROR)
     if stale:
         logger.warning("failed %s job(s) left running by a previous worker", stale)
+    try:
+        backfilled = _backfill_breakdowns(session_factory)
+    except Exception:
+        logger.exception("could not queue the breakdown backfill")
+    else:
+        if backfilled:
+            logger.info(
+                "queued a rescore for %s search(es) with old breakdowns",
+                backfilled,
+            )
     while not stop.is_set():
         try:
             ran = tick(session_factory, source, router, settings, utcnow())

@@ -33,11 +33,15 @@ function Row({ item }: { item: BreakdownOut }) {
   }
   let body;
   if (item.mode === "dealbreaker") {
-    const text = item.ignored
-      ? "⚠ couldn't verify"
-      : item.failed
+    // ✓ only for a known value that is known to pass; a missing outcome
+    // (stored before it was recorded) is unverified, never a pass.
+    const passed = item.failed === false && !item.ignored && item.value !== null;
+    const text =
+      item.failed === true
         ? "Dealbreaker ✗ fails"
-        : "Dealbreaker ✓";
+        : passed
+          ? "Dealbreaker ✓"
+          : "⚠ couldn't verify";
     body = <span className="bk-text">{text}</span>;
   } else if (item.ignored) {
     body = <span className="bk-text muted">ignored (not listed)</span>;

@@ -70,7 +70,9 @@ class BreakdownOut(BaseModel):
     weight: int
     ignored: bool
     mode: Literal["dealbreaker", "preference", "bonus"]
-    failed: bool = False
+    # None for rows stored before "failed" existed: unknown, never a pass.
+    # The worker rescores such searches when it starts.
+    failed: bool | None = None
 
     @model_validator(mode="before")
     @classmethod

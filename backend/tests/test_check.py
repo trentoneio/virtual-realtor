@@ -879,3 +879,26 @@ def test_price_ignored_ties_and_sorts_cheaper_first(db_session):
     assert cheap.score == dear.score
     assert "price_edge" not in {item["key"] for item in cheap.breakdown}
     assert _sorted_ids(db_session, search) == ["cheap", "dear"]
+
+
+def test_rescore_restores_failed_commute_on_favorite(db_session):
+    commute = make_criteria()["commutes"][0]
+    tight = {**commute, "criterion": {"mode": "dealbreaker", "still_ok": 10}}
+    search = Search(name="Springfield", criteria=make_criteria(commutes=[tight]))
+    db_session.add(search)
+    db_session.commit()
+    check(db_session, search, "sweep", FakeSource([make_listing("a")]), FakeRouter())
+    a = row_for(db_session, search, "a")
+    a.status = Status.favorited.value
+    # As stored before "failed" existed.
+    a.breakdown = [
+        {k: v for k, v in item.items() if k != "failed"} for item in a.breakdown
+    ]
+    db_session.commit()
+
+    rescore_search(db_session, search.id, FakeRouter(), T1)
+
+    db_session.refresh(a)
+    item = next(i for i in a.breakdown if i["key"] == f"commute:{COMMUTE}")
+    assert item["mode"] == "dealbreaker" and item["failed"] is True
+    assert a.passed is False

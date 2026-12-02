@@ -144,7 +144,9 @@ def test_first_sweep_stores_scores_without_notifying(db_session):
     assert source.calls == [(["Springfield, IL"], None)]
     assert notifier.sent == []
     assert result.notified is False
+    assert result.new_matches == 2
     a = row_for(db_session, search, "a")
+    assert a.notified is True  # never announced later
     assert a.status == Status.new.value
     assert a.passed is True
     assert a.score is not None
@@ -160,17 +162,141 @@ def test_first_sweep_stores_scores_without_notifying(db_session):
     assert search.last_error is None
 
 
+def test_second_check_notifies_new_matches_once(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    notifier = FakeNotifier()
+    check(db_session, search, "sweep", source, FakeRouter(), [notifier])
+
+    source.listings = [make_listing("a"), make_listing("b", beds=4)]
+    result = check(db_session, search, "quick", source, FakeRouter(), [notifier], T1)
+
+    assert len(notifier.sent) == 1
+    summary = notifier.sent[0]
+    assert summary.message.startswith("1 new home · top score ")
+    assert summary.click_url == f"{BASE_URL}/searches/{search.id}"
+    assert result.new_matches == 1
+    assert result.top_score == row_for(db_session, search, "b").score
+    assert result.notified is True
+    assert row_for(db_session, search, "b").notified is True
+
+    result = check(db_session, search, "quick", source, FakeRouter(), [notifier], T2)
+    assert len(notifier.sent) == 1
+    assert result.new_matches == 0
+    assert result.notified is False
+
+
 def test_filtered_listing_not_counted(db_session):
     search = make_search(db_session)
     router = FakeRouter()
+    notifier = FakeNotifier()
+    check(db_session, search, "sweep", FakeSource(), router, [notifier])
 
-    check(db_session, search, "sweep", FakeSource([make_listing("pricey", price=600_000)]), router)
+    source = FakeSource([make_listing("pricey", price=600_000), make_listing("ok")])
+    result = check(db_session, search, "quick", source, router, [notifier], T1)
 
     row = row_for(db_session, search, "pricey")
     assert row.passed is False
     assert row.score is None
     assert row.breakdown == [] and row.notes == [] and row.commutes == []
-    assert router.calls == []
+    assert row.notified is False
+    assert [len(origins) for origins, _, _ in router.calls] == [1]  # "ok" only
+    assert result.new_matches == 1
+    assert notifier.sent[0].message.startswith("1 new home")
+
+
+def test_resurfaced_ruled_out_home_notifies(db_session):
+    search = make_search(db_session, price_drop_threshold=10_000)
+    source = FakeSource([make_listing("a")])
+    notifier = FakeNotifier()
+    check(db_session, search, "sweep", source, FakeRouter(), [notifier])
+    row = row_for(db_session, search, "a")
+    row.status = Status.ruled_out.value
+    row.baseline_price = 400_000
+    db_session.commit()
+
+    source.listings = [make_listing("a", price=385_000)]
+    result = check(db_session, search, "quick", source, FakeRouter(), [notifier], T1)
+
+    assert result.resurfaced == 1
+    assert [s.message for s in notifier.sent] == ["1 ruled-out home dropped in price"]
+    db_session.refresh(row)
+    assert row.status == Status.new.value
+    assert row.resurfaced is True
+    assert row.price_drop_amount == 15_000
+
+
+def test_favorite_price_drop_notifies(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    notifier = FakeNotifier()
+    check(db_session, search, "sweep", source, FakeRouter(), [notifier])
+    row_for(db_session, search, "a").status = Status.favorited.value
+    db_session.commit()
+
+    source.listings = [make_listing("a", price=390_000)]
+    result = check(db_session, search, "quick", source, FakeRouter(), [notifier], T1)
+
+    assert result.favorite_drops == 1
+    assert [s.message for s in notifier.sent] == ["1 price drop on your shortlist"]
+
+
+def test_sweep_marks_missing_off_market_and_back(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+    row_for(db_session, search, "b").status = Status.favorited.value
+    db_session.commit()
+
+    source.listings = [make_listing("a")]
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    b = row_for(db_session, search, "b")
+    assert b.off_market is True
+    assert b.status == Status.favorited.value
+    assert b.last_sweep_seen_at == T0
+    assert row_for(db_session, search, "a").last_sweep_seen_at == T1
+
+    source.listings = [make_listing("a"), make_listing("b")]
+    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
+
+    db_session.refresh(b)
+    assert b.off_market is False
+    assert b.last_sweep_seen_at == T2
+
+
+def test_quick_check_never_marks_off_market(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    source.listings = [make_listing("a")]
+    check(db_session, search, "quick", source, FakeRouter(), now=T1)
+
+    b = row_for(db_session, search, "b")
+    assert b.off_market is False
+    assert b.last_sweep_seen_at == T0
+
+
+def test_notifier_exception_is_swallowed(db_session, caplog):
+    class BrokenNotifier:
+        def send(self, summary):
+            raise RuntimeError("SMTP down")
+
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    check(db_session, search, "sweep", source, FakeRouter())
+    working = FakeNotifier()
+
+    source.listings = [make_listing("a"), make_listing("b")]
+    result = check(
+        db_session, search, "quick", source, FakeRouter(), [BrokenNotifier(), working], T1
+    )
+
+    assert result.notified is True
+    assert len(working.sent) == 1
+    assert row_for(db_session, search, "b").notified is True
+    assert "BrokenNotifier" in caplog.text
 
 
 def test_blocked_sweep_changes_nothing(db_session):

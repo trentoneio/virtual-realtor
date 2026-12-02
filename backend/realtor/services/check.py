@@ -15,7 +15,8 @@ from realtor.domain.payment import estimate_payment
 from realtor.domain.schedule import quick_window_hours
 from realtor.domain.scoring import passes_known_dealbreakers, score_listing
 from realtor.domain.statuses import Status, apply_price
-from realtor.notify.base import Notifier
+from realtor.notify.base import Notifier, Summary
+from realtor.notify.summary import build_summary
 from realtor.routing.base import GeoPoint, RoutingError, RoutingProvider
 from realtor.sources.base import ListingSource, SourceBlocked, SourceError
 
@@ -200,6 +201,30 @@ def _record_failure(
     session.commit()
 
 
+def _mark_off_market(
+    rows: dict[int, SearchListing], seen: set[int], now: datetime
+) -> None:
+    """After a successful sweep: rows it did not return are off market."""
+    for listing_id, sl in rows.items():
+        if listing_id in seen:
+            sl.off_market = False
+            sl.last_sweep_seen_at = now
+        else:
+            sl.off_market = True
+
+
+def _send(notifiers: list[Notifier], summary: Summary, search_id: int) -> None:
+    for notifier in notifiers:
+        try:
+            notifier.send(summary)
+        except Exception:
+            logger.exception(
+                "%s failed to send the summary for search %d",
+                type(notifier).__name__,
+                search_id,
+            )
+
+
 def run_check(
     session: Session,
     search_id: int,
@@ -270,6 +295,8 @@ def run_check(
         fetched.append((sl, row))
 
     _score_rows(session, criteria, fetched, router, now)
+    if kind == "sweep":
+        _mark_off_market(rows_by_listing, {row.id for _, row in fetched}, now)
 
     new_matches = [
         rows_by_listing[i]
@@ -278,6 +305,26 @@ def run_check(
     ]
     scores = [sl.score for sl in new_matches if sl.score is not None]
     top_score = max(scores) if scores else None
+
+    # The first check would announce everything; its homes are treated as
+    # already announced instead.
+    first_check = search.last_sweep_at is None
+    summary = None
+    if not first_check:
+        summary = build_summary(
+            search.name,
+            search_id,
+            len(new_matches),
+            top_score,
+            resurfaced,
+            favorite_drops,
+            base_url,
+        )
+        if summary is not None:
+            _send(notifiers, summary, search_id)
+    if first_check or summary is not None:
+        for sl in new_matches:
+            sl.notified = True
 
     search.last_quick_at = now
     if kind == "sweep":
@@ -290,5 +337,5 @@ def run_check(
         top_score=top_score,
         resurfaced=resurfaced,
         favorite_drops=favorite_drops,
-        notified=False,
+        notified=summary is not None and bool(notifiers),
     )

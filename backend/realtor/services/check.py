@@ -1,0 +1,294 @@
+"""Check pipeline: fetch, upsert, track, route, score and notify."""
+
+import logging
+import math
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from typing import Literal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from realtor.db.models import CommuteCache, ListingRow, Search, SearchListing
+from realtor.domain.criteria import Commute, Criteria, TravelMode
+from realtor.domain.payment import estimate_payment
+from realtor.domain.schedule import quick_window_hours
+from realtor.domain.scoring import passes_known_dealbreakers, score_listing
+from realtor.domain.statuses import Status, apply_price
+from realtor.notify.base import Notifier
+from realtor.routing.base import GeoPoint, RoutingError, RoutingProvider
+from realtor.sources.base import ListingSource, SourceBlocked, SourceError
+
+logger = logging.getLogger(__name__)
+
+BLOCKED_MESSAGE = (
+    "Last check failed: blocked by the listing site — will retry at the "
+    "next scheduled check"
+)
+
+# (round(lat, 6), round(lon, 6), travel mode): one routed destination.
+_DestKey = tuple[float, float, str]
+
+
+@dataclass
+class CheckResult:
+    new_matches: int
+    top_score: float | None
+    resurfaced: int
+    favorite_drops: int
+    notified: bool
+
+
+def commute_display(
+    raw_minutes: float | None, travel_mode: TravelMode, padding_percent: float
+) -> dict:
+    """Displayed commute: rush-hour padding applies to driving only."""
+    if raw_minutes is None:
+        return {"minutes": None, "estimated": True, "padded": False}
+    padded = travel_mode == TravelMode.drive and padding_percent > 0
+    minutes = raw_minutes * (1 + padding_percent / 100) if padded else raw_minutes
+    # Round half up to whole minutes.
+    return {"minutes": float(math.floor(minutes + 0.5)), "estimated": True, "padded": padded}
+
+
+def _dest_key(commute: Commute) -> _DestKey:
+    return (round(commute.lat, 6), round(commute.lon, 6), commute.travel_mode.value)
+
+
+def _raw_commutes(
+    session: Session,
+    commutes: list[Commute],
+    rows: list[ListingRow],
+    router: RoutingProvider,
+    now: datetime,
+) -> dict[int, dict[str, float | None]]:
+    """Raw minutes per listing id and commute label.
+
+    Cached results are reused; all uncached origins for a destination go
+    to the router in one batch. Routing failures leave the commute
+    unavailable (None) and are not cached.
+    """
+    out: dict[int, dict[str, float | None]] = {row.id: {} for row in rows}
+    if not rows:
+        return out
+    by_key: dict[_DestKey, list[Commute]] = {}
+    for commute in commutes:
+        by_key.setdefault(_dest_key(commute), []).append(commute)
+    ids = [row.id for row in rows]
+
+    for key, same_dest in by_key.items():
+        lat, lon, mode = key
+        known: dict[int, float] = dict(
+            session.execute(
+                select(CommuteCache.listing_id, CommuteCache.raw_minutes).where(
+                    CommuteCache.listing_id.in_(ids),
+                    CommuteCache.dest_lat == lat,
+                    CommuteCache.dest_lon == lon,
+                    CommuteCache.travel_mode == mode,
+                )
+            ).all()
+        )
+        missing = [
+            row
+            for row in rows
+            if row.id not in known and row.lat is not None and row.lon is not None
+        ]
+        if missing:
+            try:
+                minutes = router.durations(
+                    [GeoPoint(row.lat, row.lon) for row in missing],
+                    GeoPoint(lat, lon, same_dest[0].label),
+                    TravelMode(mode),
+                )
+            except RoutingError as exc:
+                logger.warning(
+                    "Routing failed for %d listings (%s): %s",
+                    len(missing),
+                    mode,
+                    exc,
+                )
+                minutes = [None] * len(missing)
+            for row, value in zip(missing, minutes, strict=True):
+                if value is None:
+                    continue
+                known[row.id] = value
+                session.add(
+                    CommuteCache(
+                        listing_id=row.id,
+                        dest_lat=lat,
+                        dest_lon=lon,
+                        travel_mode=mode,
+                        raw_minutes=value,
+                        computed_at=now,
+                    )
+                )
+        for row in rows:
+            for commute in same_dest:
+                out[row.id][commute.label] = known.get(row.id)
+    return out
+
+
+def _score_rows(
+    session: Session,
+    criteria: Criteria,
+    pairs: list[tuple[SearchListing, ListingRow]],
+    router: RoutingProvider,
+    now: datetime,
+) -> None:
+    """Hard-filter, route (passing rows only) and score each pair."""
+    prepared = []
+    passing_rows: list[ListingRow] = []
+    for sl, row in pairs:
+        listing = row.to_listing()
+        payment = estimate_payment(listing, criteria.finance)
+        passes = passes_known_dealbreakers(listing, criteria, payment)
+        prepared.append((sl, row, listing, payment, passes))
+        if passes:
+            passing_rows.append(row)
+
+    raw = _raw_commutes(session, criteria.commutes, passing_rows, router, now)
+    padding = criteria.rush_hour_padding_percent
+
+    for sl, row, listing, payment, passes in prepared:
+        sl.payment = asdict(payment) if payment is not None else None
+        if not passes:
+            sl.passed = False
+            sl.score = None
+            sl.breakdown = []
+            sl.notes = []
+            sl.commutes = []
+            continue
+        displayed = [
+            {
+                "label": c.label,
+                **commute_display(raw[row.id].get(c.label), c.travel_mode, padding),
+            }
+            for c in criteria.commutes
+        ]
+        result = score_listing(
+            listing,
+            criteria,
+            payment,
+            {d["label"]: d["minutes"] for d in displayed},
+        )
+        sl.passed = result.passed
+        sl.score = result.score
+        sl.breakdown = [asdict(item) for item in result.breakdown]
+        sl.notes = list(result.notes)
+        sl.commutes = displayed
+
+
+def _fetch_window(search: Search, kind: str, now: datetime) -> int | None:
+    if kind == "sweep":
+        return None
+    previous = [t for t in (search.last_quick_at, search.last_sweep_at) if t]
+    if not previous:
+        return None
+    return quick_window_hours(max(previous), now)
+
+
+def _record_failure(
+    session: Session, search_id: int, exc: Exception, now: datetime
+) -> None:
+    session.rollback()
+    search = session.get(Search, search_id)
+    if isinstance(exc, SourceBlocked):
+        search.last_error = BLOCKED_MESSAGE
+    else:
+        search.last_error = f"Last check failed: {exc}"
+    search.last_error_at = now
+    session.commit()
+
+
+def run_check(
+    session: Session,
+    search_id: int,
+    kind: Literal["quick", "sweep"],
+    source: ListingSource,
+    router: RoutingProvider,
+    notifiers: list[Notifier],
+    base_url: str,
+    now: datetime,
+) -> CheckResult:
+    """Run one check as a single transaction.
+
+    A source failure records the error on the search, changes nothing
+    else and re-raises so the job is marked failed.
+    """
+    search = session.get_one(Search, search_id)
+    criteria = Criteria.model_validate(search.criteria)
+
+    try:
+        listings = source.fetch(
+            criteria.locations, _fetch_window(search, kind, now)
+        )
+    except (SourceBlocked, SourceError) as exc:
+        _record_failure(session, search_id, exc, now)
+        raise
+
+    rows_by_listing: dict[int, SearchListing] = {
+        sl.listing_id: sl
+        for sl in session.scalars(
+            select(SearchListing).where(SearchListing.search_id == search_id)
+        )
+    }
+    resurfaced = favorite_drops = 0
+    fetched: list[tuple[SearchListing, ListingRow]] = []
+    new_ids: set[int] = set()
+
+    unique = {listing.source_id: listing for listing in listings}
+    for listing in unique.values():
+        row, previous = ListingRow.upsert(session, listing, now)
+        sl = rows_by_listing.get(row.id)
+        if sl is None:
+            sl = SearchListing(
+                search_id=search_id,
+                listing_id=row.id,
+                status=Status.new.value,
+                resurfaced=False,
+                off_market=False,
+                passed=False,
+                notified=False,
+                breakdown=[],
+                notes=[],
+                commutes=[],
+                first_seen_at=now,
+            )
+            session.add(sl)
+            rows_by_listing[row.id] = sl
+            new_ids.add(row.id)
+        else:
+            tracking = sl.tracking()
+            event = apply_price(
+                tracking, previous, listing.price, search.price_drop_threshold, now
+            )
+            sl.apply_tracking(tracking)
+            if event is not None and event.kind == "resurfaced":
+                resurfaced += 1
+            elif event is not None and event.kind == "favorite_drop":
+                favorite_drops += 1
+        fetched.append((sl, row))
+
+    _score_rows(session, criteria, fetched, router, now)
+
+    new_matches = [
+        rows_by_listing[i]
+        for i in new_ids
+        if rows_by_listing[i].passed and not rows_by_listing[i].notified
+    ]
+    scores = [sl.score for sl in new_matches if sl.score is not None]
+    top_score = max(scores) if scores else None
+
+    search.last_quick_at = now
+    if kind == "sweep":
+        search.last_sweep_at = now
+    search.last_error = None
+    search.last_error_at = None
+    session.commit()
+    return CheckResult(
+        new_matches=len(new_matches),
+        top_score=top_score,
+        resurfaced=resurfaced,
+        favorite_drops=favorite_drops,
+        notified=False,
+    )

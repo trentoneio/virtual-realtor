@@ -1,0 +1,283 @@
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import func, select
+
+from realtor.db.models import CommuteCache, ListingRow, Search, SearchListing
+from realtor.domain.criteria import TravelMode
+from realtor.domain.listing import HomeType, Listing
+from realtor.domain.schedule import quick_window_hours
+from realtor.domain.statuses import Status
+from realtor.routing.base import GeoPoint, RoutingError
+from realtor.services.check import commute_display, run_check
+from realtor.sources.base import SourceBlocked, SourceError
+
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+T1 = T0 + timedelta(hours=4)
+T2 = T0 + timedelta(hours=8)
+BASE_URL = "http://realtor.lan"
+COMMUTE = "Alex → office"
+
+
+def make_listing(source_id: str = "rdc-1", **overrides) -> Listing:
+    base = Listing(
+        source_id=source_id,
+        address=f"{source_id} Main St, Springfield, IL 62701",
+        price=400_000,
+        beds=3,
+        baths=2.0,
+        sqft=1800,
+        lot_sqft=6000,
+        year_built=1995,
+        stories=2,
+        parking_spaces=2,
+        hoa_monthly=None,
+        home_type=HomeType.house,
+        description="Nice yard",
+        lat=39.8,
+        lon=-89.6,
+        photo_url=None,
+        url=None,
+        annual_tax=5000.0,
+    )
+    return replace(base, **overrides)
+
+
+def make_criteria(**overrides) -> dict:
+    criteria = {
+        "locations": ["Springfield, IL"],
+        "finance": {"down_payment_percent": 20},
+        "price": {"mode": "dealbreaker", "still_ok": 500_000},
+        "beds": {"mode": "preference", "ideal": 4, "still_ok": 2},
+        "commutes": [
+            {
+                "label": COMMUTE,
+                "address": "1 Office Park",
+                "lat": 39.78,
+                "lon": -89.65,
+                "travel_mode": "drive",
+                "criterion": {"mode": "preference", "ideal": 15, "still_ok": 45},
+            }
+        ],
+        "rush_hour_padding_percent": 25,
+    }
+    criteria.update(overrides)
+    return criteria
+
+
+def make_search(session, **kwargs) -> Search:
+    search = Search(name="Springfield", criteria=make_criteria(), **kwargs)
+    session.add(search)
+    session.commit()
+    return search
+
+
+class FakeSource:
+    def __init__(self, listings: list[Listing] | None = None):
+        self.listings = listings or []
+        self.error: Exception | None = None
+        self.calls: list[tuple[list[str], int | None]] = []
+
+    def fetch(self, locations, updated_in_past_hours):
+        self.calls.append((locations, updated_in_past_hours))
+        if self.error is not None:
+            raise self.error
+        return list(self.listings)
+
+
+class FakeRouter:
+    def __init__(self, minutes: float = 20.0):
+        self.minutes = minutes
+        self.fail = False
+        self.calls: list[tuple[list[GeoPoint], GeoPoint, TravelMode]] = []
+
+    def geocode(self, address):
+        return None
+
+    def durations(self, origins, destination, mode):
+        self.calls.append((origins, destination, mode))
+        if self.fail:
+            raise RoutingError("ORS quota exceeded")
+        return [self.minutes for _ in origins]
+
+
+class FakeNotifier:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, summary):
+        self.sent.append(summary)
+
+
+def check(session, search, kind, source, router, notifiers=(), now=T0):
+    return run_check(
+        session,
+        search.id,
+        kind,
+        source,
+        router,
+        list(notifiers),
+        BASE_URL,
+        now,
+    )
+
+
+def row_for(session, search, source_id) -> SearchListing:
+    return session.scalar(
+        select(SearchListing)
+        .join(ListingRow)
+        .where(
+            SearchListing.search_id == search.id,
+            ListingRow.source_id == source_id,
+        )
+    )
+
+
+def test_first_sweep_stores_scores_without_notifying(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b", beds=4)])
+    notifier = FakeNotifier()
+
+    result = check(db_session, search, "sweep", source, FakeRouter(), [notifier])
+
+    assert source.calls == [(["Springfield, IL"], None)]
+    assert notifier.sent == []
+    assert result.notified is False
+    a = row_for(db_session, search, "a")
+    assert a.status == Status.new.value
+    assert a.passed is True
+    assert a.score is not None
+    assert a.payment is not None and a.payment["total"] > 0
+    assert a.commutes == [
+        {"label": COMMUTE, "minutes": 25.0, "estimated": True, "padded": True}
+    ]
+    assert {item["key"] for item in a.breakdown} >= {"price", "beds"}
+    assert row_for(db_session, search, "b").score > a.score
+    db_session.refresh(search)
+    assert search.last_sweep_at == T0
+    assert search.last_quick_at == T0
+    assert search.last_error is None
+
+
+def test_filtered_listing_not_counted(db_session):
+    search = make_search(db_session)
+    router = FakeRouter()
+
+    check(db_session, search, "sweep", FakeSource([make_listing("pricey", price=600_000)]), router)
+
+    row = row_for(db_session, search, "pricey")
+    assert row.passed is False
+    assert row.score is None
+    assert row.breakdown == [] and row.notes == [] and row.commutes == []
+    assert router.calls == []
+
+
+def test_blocked_sweep_changes_nothing(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+    fav = row_for(db_session, search, "b")
+    fav.status = Status.favorited.value
+    db_session.commit()
+
+    source.listings = [make_listing("a", price=300_000)]
+    source.error = SourceBlocked("HTTP 403")
+    with pytest.raises(SourceBlocked):
+        check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    db_session.expire_all()
+    assert row_for(db_session, search, "b").status == Status.favorited.value
+    assert row_for(db_session, search, "b").off_market is False
+    assert row_for(db_session, search, "a").listing.price == 400_000
+    search = db_session.get(Search, search.id)
+    assert search.last_error == (
+        "Last check failed: blocked by the listing site — will retry at the "
+        "next scheduled check"
+    )
+    assert search.last_error_at == T1
+    assert search.last_sweep_at == T0
+
+
+def test_source_error_sets_message(db_session):
+    search = make_search(db_session)
+    source = FakeSource()
+    source.error = SourceError("timed out")
+
+    with pytest.raises(SourceError):
+        check(db_session, search, "quick", source, FakeRouter())
+
+    search = db_session.get(Search, search.id)
+    assert search.last_error == "Last check failed: timed out"
+    assert search.last_quick_at is None
+
+
+def test_routing_failure_does_not_fail_check(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    router = FakeRouter()
+    router.fail = True
+
+    check(db_session, search, "sweep", source, router)
+
+    row = row_for(db_session, search, "a")
+    assert f"⚠ Commute ({COMMUTE}) not listed: ignored in this score" in row.notes
+    assert row.commutes[0]["minutes"] is None
+    assert db_session.scalar(select(func.count()).select_from(CommuteCache)) == 0
+
+    router.fail = False
+    check(db_session, search, "sweep", source, router, now=T1)
+
+    db_session.refresh(row)
+    assert row.commutes[0]["minutes"] == 25.0
+    assert row.notes == []
+    assert db_session.scalar(select(func.count()).select_from(CommuteCache)) == 1
+
+
+def test_commutes_cached_between_checks(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    router = FakeRouter()
+
+    check(db_session, search, "sweep", source, router)
+    assert len(router.calls) == 1
+    assert len(router.calls[0][0]) == 2  # both origins in one batch
+
+    check(db_session, search, "quick", source, router, now=T1)
+    assert len(router.calls) == 1
+    cache = db_session.scalar(select(CommuteCache).limit(1))
+    assert (cache.dest_lat, cache.dest_lon, cache.travel_mode) == (39.78, -89.65, "drive")
+    assert cache.raw_minutes == 20.0
+
+
+def test_quick_window_uses_latest_check(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    check(db_session, search, "quick", source, FakeRouter(), now=T1)
+
+    assert source.calls[1] == (["Springfield, IL"], quick_window_hours(T0, T1))
+
+
+def test_padding_applies_to_drive_only():
+    assert commute_display(20, TravelMode.drive, 25) == {
+        "minutes": 25,
+        "estimated": True,
+        "padded": True,
+    }
+    assert commute_display(20, TravelMode.cycle, 25) == {
+        "minutes": 20,
+        "estimated": True,
+        "padded": False,
+    }
+    assert commute_display(20.4, TravelMode.drive, 0) == {
+        "minutes": 20,
+        "estimated": True,
+        "padded": False,
+    }
+    assert commute_display(None, TravelMode.drive, 25) == {
+        "minutes": None,
+        "estimated": True,
+        "padded": False,
+    }

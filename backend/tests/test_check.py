@@ -1,7 +1,9 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
+import respx
 from sqlalchemy import func, select
 
 from realtor.db.models import CommuteCache, ListingRow, Search, SearchListing
@@ -10,6 +12,7 @@ from realtor.domain.listing import HomeType, Listing
 from realtor.domain.schedule import quick_window_hours
 from realtor.domain.statuses import Status
 from realtor.routing.base import GeoPoint, RoutingError
+from realtor.routing.ors import OrsProvider
 from realtor.services.check import commute_display, rescore_search, run_check
 from realtor.sources.base import SourceBlocked, SourceError
 
@@ -388,6 +391,26 @@ def test_routing_failure_does_not_fail_check(db_session):
     assert row.commutes[0]["minutes"] == 25.0
     assert row.notes == []
     assert db_session.scalar(select(func.count()).select_from(CommuteCache)) == 1
+
+
+@respx.mock
+def test_failed_routing_chunk_keeps_good_chunk_cached(db_session, monkeypatch):
+    monkeypatch.setattr("realtor.routing.ors.CHUNK_SIZE", 1)
+    route = respx.post("https://ors.test/v2/matrix/driving-car").mock(
+        side_effect=[
+            httpx.Response(200, json={"durations": [[600.0]]}),
+            httpx.Response(500),
+        ]
+    )
+    router = OrsProvider("k", "https://ors.test", sleep=lambda s: None)
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b", lat=39.9)])
+
+    check(db_session, search, "sweep", source, router)
+
+    assert route.call_count == 2
+    cached = db_session.scalars(select(CommuteCache.raw_minutes)).all()
+    assert cached == [10.0]
 
 
 def test_commutes_cached_between_checks(db_session):

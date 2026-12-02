@@ -12,8 +12,13 @@ BASE = "https://ors.test"
 
 
 @pytest.fixture
-def provider():
-    p = OrsProvider(api_key="k", base_url=BASE)
+def sleeps() -> list[float]:
+    return []
+
+
+@pytest.fixture
+def provider(sleeps):
+    p = OrsProvider(api_key="k", base_url=BASE, sleep=sleeps.append)
     yield p
     p.close()
 
@@ -151,3 +156,52 @@ def test_malformed_body_raises_routing_error(provider):
     )
     with pytest.raises(RoutingError):
         provider.durations([GeoPoint(1, 2)], GeoPoint(3, 4), TravelMode.drive)
+
+
+def _minutes_handler(fail_calls: dict[int, int]):
+    """Origin i (lon == i) takes i minutes; listed call numbers fail."""
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] in fail_calls:
+            return httpx.Response(fail_calls[calls["n"]])
+        body = json.loads(request.content)
+        k = len(body["sources"])
+        return httpx.Response(
+            200, json={"durations": [[loc[0] * 60.0] for loc in body["locations"][:k]]}
+        )
+
+    return handler
+
+
+@respx.mock
+def test_failed_chunk_keeps_other_chunks(provider):
+    respx.post(f"{BASE}/v2/matrix/driving-car").mock(
+        side_effect=_minutes_handler({2: 500})
+    )
+    origins = [GeoPoint(0, i) for i in range(120)]
+    out = provider.durations(origins, GeoPoint(0, 999), TravelMode.drive)
+    assert out[:50] == [float(i) for i in range(50)]
+    assert out[50:100] == [None] * 50
+    assert out[100:] == [float(i) for i in range(100, 120)]
+
+
+@respx.mock
+def test_rate_limit_stops_remaining_chunks(provider):
+    route = respx.post(f"{BASE}/v2/matrix/driving-car").mock(
+        side_effect=_minutes_handler({2: 429})
+    )
+    origins = [GeoPoint(0, i) for i in range(120)]
+    out = provider.durations(origins, GeoPoint(0, 999), TravelMode.drive)
+    assert route.call_count == 2
+    assert out[:50] == [float(i) for i in range(50)]
+    assert out[50:] == [None] * 70
+
+
+@respx.mock
+def test_chunks_are_paced(provider, sleeps):
+    respx.post(f"{BASE}/v2/matrix/driving-car").mock(side_effect=_minutes_handler({}))
+    origins = [GeoPoint(0, i) for i in range(120)]
+    provider.durations(origins, GeoPoint(0, 999), TravelMode.drive)
+    assert sleeps == [1.5, 1.5]  # between chunks only

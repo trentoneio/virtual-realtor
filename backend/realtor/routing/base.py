@@ -15,6 +15,10 @@ class RoutingError(Exception):
     """Quota, HTTP, network or malformed-response failure."""
 
 
+class RoutingRateLimited(RoutingError):
+    """The routing service answered 429: stop sending requests."""
+
+
 class RoutingProvider(Protocol):
     def geocode(self, address: str) -> GeoPoint | None: ...
 

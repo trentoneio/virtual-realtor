@@ -1,7 +1,13 @@
+import logging
+import time
+from collections.abc import Callable
+
 import httpx
 
 from realtor.domain.criteria import TravelMode
-from realtor.routing.base import GeoPoint, RoutingError
+from realtor.routing.base import GeoPoint, RoutingError, RoutingRateLimited
+
+logger = logging.getLogger(__name__)
 
 PROFILES = {
     TravelMode.drive: "driving-car",
@@ -9,13 +15,19 @@ PROFILES = {
     TravelMode.walk: "foot-walking",
 }
 CHUNK_SIZE = 50
+CHUNK_DELAY_SECONDS = 1.5  # stay well under the free plan's per-minute cap
 TIMEOUT_SECONDS = 20.0
 
 
 class OrsProvider:
     def __init__(
-        self, api_key: str, base_url: str, client: httpx.Client | None = None
+        self,
+        api_key: str,
+        base_url: str,
+        client: httpx.Client | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        self._sleep = sleep
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._client = client or httpx.Client(timeout=TIMEOUT_SECONDS)
@@ -32,6 +44,8 @@ class OrsProvider:
             data = resp.json()
         except httpx.HTTPStatusError as exc:
             # Never interpolate exc: its text includes the URL (and api_key).
+            if exc.response.status_code == 429:
+                raise RoutingRateLimited("ORS request failed with HTTP 429") from None
             raise RoutingError(
                 f"ORS request failed with HTTP {exc.response.status_code}"
             ) from None
@@ -69,11 +83,33 @@ class OrsProvider:
     def durations(
         self, origins: list[GeoPoint], destination: GeoPoint, mode: TravelMode
     ) -> list[float | None]:
+        """Route in paced chunks; a failed chunk leaves only its origins None.
+
+        Raises RoutingError only when no chunk succeeded. After a 429 no
+        further chunks are sent.
+        """
         results: list[float | None] = []
+        first_error: RoutingError | None = None
+        succeeded = False
         for start in range(0, len(origins), CHUNK_SIZE):
-            results.extend(
-                self._chunk(origins[start : start + CHUNK_SIZE], destination, mode)
-            )
+            chunk = origins[start : start + CHUNK_SIZE]
+            if isinstance(first_error, RoutingRateLimited):
+                results.extend([None] * len(chunk))
+                continue
+            if start > 0:
+                self._sleep(CHUNK_DELAY_SECONDS)
+            try:
+                results.extend(self._chunk(chunk, destination, mode))
+                succeeded = True
+            except RoutingError as exc:
+                logger.warning(
+                    "ORS matrix chunk of %d origins failed: %s", len(chunk), exc
+                )
+                if first_error is None or isinstance(exc, RoutingRateLimited):
+                    first_error = exc
+                results.extend([None] * len(chunk))
+        if first_error is not None and not succeeded:
+            raise first_error
         return results
 
     def _chunk(

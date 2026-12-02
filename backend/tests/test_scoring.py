@@ -234,9 +234,9 @@ def test_no_edge_at_or_above_reference():
     c = _beds_criteria(pref(400_000, 500_000))
     at = score_listing(make_listing(price=400_000, beds=4), c, None, {})
     above = score_listing(make_listing(price=450_000, beds=4), c, None, {})
-    assert at.score == 98.0 and _edge(at) == 0.0
+    assert at.score == 98.0 and _edge(at) is None  # no zero-edge row
     assert above.score == 73.5  # fit 75, no edge
-    assert _edge(above) == 0.0
+    assert _edge(above) is None
 
 
 def test_dealbreaker_edge_uses_still_ok():

@@ -19,6 +19,8 @@ function Row({ item }: { item: BreakdownOut }) {
   if (item.mode === "bonus") {
     // The price edge: a few bonus points, not a weighted criterion.
     const points = typeof item.value === "number" ? item.value : 0;
+    // Older scoring stored a zero edge; there is nothing to show.
+    if (points.toFixed(1) === "0.0") return null;
     return (
       <div className="bk-row bk-bonus">
         <span>{item.label}</span>

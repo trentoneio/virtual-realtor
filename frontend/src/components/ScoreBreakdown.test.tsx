@@ -60,4 +60,15 @@ describe("ScoreBreakdown", () => {
     expect(container.querySelector(".bar")).toBeNull();
     expect(container.querySelector(".dots")).toBeNull();
   });
+
+  it("skips a zero price edge stored by older scoring", () => {
+    const { container } = render(
+      <ScoreBreakdown
+        items={[
+          { key: "price_edge", label: "Price edge", value: 0, sub_score: null, weight: 0, ignored: false, mode: "bonus", failed: false },
+        ]}
+      />,
+    );
+    expect(container.textContent).not.toContain("Price edge");
+  });
 });

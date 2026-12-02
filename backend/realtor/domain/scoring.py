@@ -236,16 +236,18 @@ def score_listing(
             # 98 * x / w rather than 0.98 * (100 * x / w): fewer float
             # errors.
             score = 100 * FIT_SHARE * weighted / total_weight + edge
-            breakdown.append(
-                BreakdownItem(
-                    PRICE_EDGE_KEY,
-                    "Price edge",
-                    round(edge, 1),
-                    None,
-                    0,
-                    False,
-                    mode="bonus",
+            shown = round(edge, 1)
+            if shown > 0:  # no "+0.0" row at or above the reference
+                breakdown.append(
+                    BreakdownItem(
+                        PRICE_EDGE_KEY,
+                        "Price edge",
+                        shown,
+                        None,
+                        0,
+                        False,
+                        mode="bonus",
+                    )
                 )
-            )
         score = round(score, 1)
     return ScoreResult(passed, score, breakdown, list(dict.fromkeys(notes)))

@@ -1,0 +1,214 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from realtor.api.app import create_app
+from realtor.api.routes_listings import get_now
+from realtor.api.routes_searches import get_session
+from realtor.db.models import ListingRow, Search, SearchListing
+
+NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
+
+
+@pytest.fixture
+def client(db_session):
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: db_session
+    app.dependency_overrides[get_now] = lambda: NOW
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def search(db_session):
+    s = Search(name="Austin", criteria={"locations": ["Austin, TX"]})
+    db_session.add(s)
+    db_session.commit()
+    return s
+
+
+def add(db_session, search, n, *, price=500_000, score=None, **kw):
+    row = ListingRow(
+        source_id=f"src-{n}",
+        address=f"{n} Main St",
+        price=price,
+        first_seen_at=NOW,
+        last_seen_at=NOW,
+    )
+    db_session.add(row)
+    db_session.flush()
+    fields = {"passed": True, "status": "new", "first_seen_at": NOW}
+    fields.update(kw)
+    db_session.add(
+        SearchListing(
+            search_id=search.id, listing_id=row.id, score=score, **fields
+        )
+    )
+    db_session.commit()
+    return row.id
+
+
+def url(search, tab=None):
+    base = f"/api/searches/{search.id}/listings"
+    return f"{base}?tab={tab}" if tab else base
+
+
+def ids(resp):
+    return [h["listing_id"] for h in resp.json()["listings"]]
+
+
+def status_url(search, lid):
+    return f"/api/searches/{search.id}/listings/{lid}/status"
+
+
+def test_tabs_filter_and_counts(client, db_session, search):
+    new = add(db_session, search, 1, score=80)
+    seen = add(db_session, search, 2, score=70, status="seen")
+    fav = add(db_session, search, 3, score=60, status="favorited")
+    out = add(db_session, search, 4, score=50, status="ruled_out")
+    off = add(db_session, search, 5, score=90, off_market=True)
+    add(db_session, search, 6, passed=False)
+    assert ids(client.get(url(search, "new"))) == [new]
+    assert ids(client.get(url(search, "all"))) == [new, seen, fav]
+    assert ids(client.get(url(search, "shortlist"))) == [fav]
+    assert ids(client.get(url(search, "ruled_out"))) == [out]
+    assert off not in ids(client.get(url(search, "all")))
+    counts = client.get(url(search)).json()["counts"]
+    assert counts == {"new": 1, "all": 3, "shortlist": 1, "ruled_out": 1}
+
+
+def test_sort_unscored_last(client, db_session, search):
+    a = add(db_session, search, 1, score=50, price=300_000)
+    b = add(db_session, search, 2, score=90)
+    c = add(db_session, search, 3, score=None, price=100_000)
+    d = add(db_session, search, 4, score=None, price=200_000)
+    e = add(db_session, search, 5, score=50, price=250_000)
+    assert ids(client.get(url(search, "all"))) == [b, e, a, c, d]
+
+
+def test_listing_fields_serialized(client, db_session, search):
+    lid = add(
+        db_session,
+        search,
+        1,
+        score=77.5,
+        payment={
+            "total": 3000.0,
+            "principal_interest": 2000.0,
+            "tax": 500.0,
+            "insurance": 200.0,
+            "pmi": 100.0,
+            "hoa": 200.0,
+        },
+        breakdown=[
+            {
+                "key": "price",
+                "label": "Price",
+                "value": 500000,
+                "sub_score": 1.0,
+                "weight": 5,
+                "ignored": False,
+            }
+        ],
+        notes=["note"],
+        commutes=[
+            {"label": "Work", "minutes": 20.0, "estimated": True, "padded": True}
+        ],
+    )
+    [h] = client.get(url(search)).json()["listings"]
+    assert h["listing_id"] == lid
+    assert h["payment"]["total"] == 3000.0
+    assert h["breakdown"][0]["key"] == "price"
+    assert h["notes"] == ["note"]
+    assert h["commutes"][0]["padded"] is True
+    assert h["score"] == 77.5
+
+
+def test_price_drop_tag_within_14_days(client, db_session, search):
+    recent = add(
+        db_session,
+        search,
+        1,
+        status="seen",
+        price_drop_amount=10_000,
+        price_drop_at=NOW - timedelta(days=13),
+    )
+    old = add(
+        db_session,
+        search,
+        2,
+        status="seen",
+        price_drop_amount=10_000,
+        price_drop_at=NOW - timedelta(days=15),
+    )
+    resurf = add(
+        db_session,
+        search,
+        3,
+        resurfaced=True,
+        price_drop_amount=25_000,
+        price_drop_at=NOW - timedelta(days=1),
+    )
+    tags = {
+        h["listing_id"]: h["tags"]
+        for h in client.get(url(search, "all")).json()["listings"]
+    }
+    assert tags[recent] == [{"kind": "price_drop", "amount": 10_000}]
+    assert tags[old] == []
+    assert tags[resurf] == [
+        {"kind": "new", "amount": None},
+        {"kind": "resurfaced", "amount": 25_000},
+    ]
+
+
+def test_rule_out_sets_baseline_and_hides(client, db_session, search):
+    lid = add(db_session, search, 1, score=80, price=450_000)
+    resp = client.post(status_url(search, lid), json={"status": "ruled_out"})
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ruled_out"
+    db_session.expire_all()
+    sl = db_session.get(SearchListing, (search.id, lid))
+    assert sl.baseline_price == 450_000
+    assert ids(client.get(url(search, "all"))) == []
+    assert ids(client.get(url(search, "ruled_out"))) == [lid]
+
+
+def test_favorite_off_market_stays_in_shortlist(client, db_session, search):
+    lid = add(db_session, search, 1, off_market=True)
+    resp = client.post(status_url(search, lid), json={"status": "favorited"})
+    assert resp.status_code == 200
+    assert [t["kind"] for t in resp.json()["tags"]] == ["off_market"]
+    assert ids(client.get(url(search, "shortlist"))) == [lid]
+    assert ids(client.get(url(search, "all"))) == []
+
+
+def test_mark_all_seen(client, db_session, search):
+    a = add(db_session, search, 1)
+    b = add(db_session, search, 2)
+    fav = add(db_session, search, 3, status="favorited")
+    hidden = add(db_session, search, 4, passed=False)
+    off = add(db_session, search, 5, off_market=True)
+    resp = client.post(f"/api/searches/{search.id}/mark-all-seen")
+    assert resp.json() == {"updated": 2}
+    db_session.expire_all()
+
+    def status(i):
+        return db_session.get(SearchListing, (search.id, i)).status
+
+    assert [status(a), status(b)] == ["seen", "seen"]
+    assert status(fav) == "favorited"
+    assert status(hidden) == "new"
+    assert status(off) == "new"
+    assert client.get(url(search)).json()["counts"]["new"] == 0
+
+
+def test_unknown_listing_404(client, db_session, search):
+    resp = client.post(status_url(search, 999), json={"status": "seen"})
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Home not found in this search."}
+    resp = client.get("/api/searches/999/listings")
+    assert resp.status_code == 404
+    assert resp.json() == {"detail": "Search not found."}
+    resp = client.post("/api/searches/999/mark-all-seen")
+    assert resp.status_code == 404

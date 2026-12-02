@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -50,3 +51,75 @@ class SearchOut(SearchIn):
     next_check_at: datetime
     last_error: str | None
     check_running: bool
+
+
+class PaymentOut(BaseModel):
+    total: float
+    principal_interest: float
+    tax: float
+    insurance: float
+    pmi: float
+    hoa: float
+
+
+class BreakdownOut(BaseModel):
+    key: str
+    label: str
+    value: float | str | None
+    sub_score: float | None
+    weight: int
+    ignored: bool
+
+
+class CommuteOut(BaseModel):
+    label: str
+    minutes: float
+    estimated: bool
+    padded: bool
+
+
+class TagOut(BaseModel):
+    kind: Literal["new", "price_drop", "resurfaced", "off_market"]
+    amount: int | None = None
+
+
+class ListingOut(BaseModel):
+    listing_id: int
+    address: str
+    price: int | None
+    payment: PaymentOut | None
+    beds: float | None
+    baths: float | None
+    sqft: int | None
+    home_type: str | None
+    photo_url: str | None
+    url: str | None
+    lat: float | None
+    lon: float | None
+    score: float | None
+    breakdown: list[BreakdownOut]
+    notes: list[str]
+    commutes: list[CommuteOut]
+    status: str
+    off_market: bool
+    tags: list[TagOut]
+
+
+class TabCounts(BaseModel):
+    new: int
+    all: int
+    shortlist: int
+    ruled_out: int
+
+
+class ListingsOut(BaseModel):
+    counts: TabCounts
+    listings: list[ListingOut]
+
+
+class StatusIn(BaseModel):
+    status: Literal["seen", "favorited", "ruled_out"]
+
+
+class MarkSeenOut(BaseModel):
+    updated: int

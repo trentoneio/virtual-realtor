@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:17-alpine
+    container_name: realtor-db
     restart: unless-stopped
     environment:
       POSTGRES_USER: realtor
@@ -16,6 +17,7 @@ services:
 
   api:
     build: backend
+    container_name: realtor-api
     restart: unless-stopped
     env_file: .env
     environment:
@@ -26,6 +28,7 @@ services:
 
   worker:
     build: backend
+    container_name: realtor-worker
     restart: unless-stopped
     command: ["python", "-m", "realtor.worker"]
     env_file: .env
@@ -39,8 +42,18 @@ services:
 
   web:
     build: frontend
+    container_name: realtor-web
     restart: unless-stopped
     ports:
       - "${PORT:-8095}:80"
+    networks:
+      - default
+      - proxy
     depends_on:
       - api
+
+networks:
+  # A cloudflared container (run separately) joins this network as an
+  # external one and routes to http://realtor-web. Only web is on it.
+  proxy:
+    name: realtor-proxy

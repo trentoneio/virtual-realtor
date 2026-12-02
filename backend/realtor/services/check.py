@@ -28,6 +28,7 @@ BLOCKED_MESSAGE = (
     "next scheduled check"
 )
 EMPTY_SWEEP_MESSAGE = "The listing site returned no homes for this area"
+UNEXPECTED_MESSAGE = "unexpected error, see worker log"
 
 # (round(lat, 6), round(lon, 6), travel mode): one routed destination.
 _DestKey = tuple[float, float, str]
@@ -195,10 +196,14 @@ def _record_failure(
 ) -> None:
     session.rollback()
     search = session.get(Search, search_id)
+    if search is None:  # deleted meanwhile: nothing to record
+        return
     if isinstance(exc, SourceBlocked):
         search.last_error = BLOCKED_MESSAGE
-    else:
+    elif isinstance(exc, SourceError):
         search.last_error = f"Last check failed: {exc}"
+    else:
+        search.last_error = f"Last check failed: {UNEXPECTED_MESSAGE}"
     search.last_error_at = now
     session.commit()
 
@@ -361,24 +366,19 @@ def run_check(
 ) -> CheckResult:
     """Run one check as a single transaction.
 
-    A source failure records the error on the search, changes nothing
-    else and re-raises so the job is marked failed.
+    Any failure rolls back, records the error on the search (so the
+    scheduler backs off), changes nothing else and re-raises so the job
+    is marked failed.
     """
-    search = session.get_one(Search, search_id)
-    criteria = Criteria.model_validate(search.criteria)
-
     try:
+        search = session.get_one(Search, search_id)
+        criteria = Criteria.model_validate(search.criteria)
         listings = source.fetch(
             criteria.locations, _fetch_window(search, kind, now)
         )
         if kind == "sweep" and not listings and _has_rows(session, search_id):
             # Likely a soft block; trusting it would mark everything off market.
             raise SourceError(EMPTY_SWEEP_MESSAGE)
-    except (SourceBlocked, SourceError) as exc:
-        _record_failure(session, search_id, exc, now)
-        raise
-
-    try:
         return _apply_check(
             session,
             search,
@@ -390,9 +390,10 @@ def run_check(
             base_url,
             now,
         )
-    except Exception:
-        # Leave nothing behind for a caller that reuses the session.
-        session.rollback()
+    except Exception as exc:
+        if not isinstance(exc, (SourceBlocked, SourceError)):
+            logger.exception("check of search %d failed unexpectedly", search_id)
+        _record_failure(session, search_id, exc, now)
         raise
 
 

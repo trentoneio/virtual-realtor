@@ -87,6 +87,19 @@ def test_failed_job_recorded_and_loop_continues(db_engine, db_session):
     assert done[1].search_id == second.id
 
 
+def test_unexpected_error_backs_off(db_engine, db_session):
+    make_search(db_session)
+    source = FakeSource()
+    source.error = ValueError("malformed record")
+    f = factory(db_engine)
+
+    for minutes in (0, 1, 2):
+        tick(f, source, FakeRouter(), settings(), NOW + timedelta(minutes=minutes))
+
+    assert len(source.calls) == 1  # not fetched again within the backoff
+    assert [j.status for j in jobs(db_session)] == ["failed"]
+
+
 def test_failed_job_error_truncated(db_engine, db_session):
     make_search(db_session)
     source = FakeSource()

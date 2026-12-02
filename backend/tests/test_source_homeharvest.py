@@ -218,3 +218,33 @@ def test_sleeps_between_locations(records):
     )
     source.fetch(["Boise, ID", "Meridian, ID"], None)
     assert sleeps == [2.5]
+
+
+def test_bad_record_skipped_and_logged(records, monkeypatch, caplog):
+    import realtor.sources.homeharvest as hh
+
+    real = hh.to_listing
+
+    def flaky(row):
+        if row["property_id"] == records[0]["property_id"]:
+            raise ValueError("cannot convert")
+        return real(row)
+
+    monkeypatch.setattr(hh, "to_listing", flaky)
+    source = HomeHarvestSource(0, scrape=fake_scrape(records), sleep=lambda s: None)
+    result = source.fetch(["Boise, ID"], None)
+    assert len(result) == 6
+    assert records[0]["property_id"] not in {x.source_id for x in result}
+    assert "skipping" in caplog.text
+
+
+def test_every_record_bad_raises_source_error(records, monkeypatch):
+    import realtor.sources.homeharvest as hh
+
+    def broken(row):
+        raise ValueError("cannot convert")
+
+    monkeypatch.setattr(hh, "to_listing", broken)
+    source = HomeHarvestSource(0, scrape=fake_scrape(records), sleep=lambda s: None)
+    with pytest.raises(SourceError):
+        source.fetch(["Boise, ID"], None)

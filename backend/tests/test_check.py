@@ -338,6 +338,36 @@ def test_source_error_sets_message(db_session):
     assert search.last_quick_at is None
 
 
+def test_unexpected_fetch_error_records_generic_failure(db_session, caplog):
+    search = make_search(db_session)
+    source = FakeSource()
+    source.error = ValueError("bad row")
+
+    with pytest.raises(ValueError):
+        check(db_session, search, "quick", source, FakeRouter())
+
+    db_session.expire_all()
+    search = db_session.get(Search, search.id)
+    assert search.last_error == (
+        "Last check failed: unexpected error, see worker log"
+    )
+    assert search.last_error_at == T0
+    assert search.last_quick_at is None
+    assert "bad row" in caplog.text  # traceback goes to the log
+
+
+def test_invalid_stored_criteria_records_failure(db_session):
+    search = make_search(db_session)
+    search.criteria = {"locations": "not a list"}
+    db_session.commit()
+
+    with pytest.raises(Exception):
+        check(db_session, search, "sweep", FakeSource(), FakeRouter())
+
+    db_session.expire_all()
+    assert db_session.get(Search, search.id).last_error_at == T0
+
+
 def test_routing_failure_does_not_fail_check(db_session):
     search = make_search(db_session)
     source = FakeSource([make_listing("a")])
@@ -551,7 +581,9 @@ def test_failure_after_fetch_rolls_back(db_session, monkeypatch):
     assert a.price_drop_amount is None and a.notified is True
     assert b.status == Status.favorited.value and b.off_market is False
     assert row_for(db_session, search, "c") is None
-    assert db_session.get(Search, search.id).last_sweep_at == T0
+    search = db_session.get(Search, search.id)
+    assert search.last_sweep_at == T0
+    assert search.last_error_at == T1  # backs off instead of retrying
 
 
 def test_failed_rescore_rolls_back(db_session, monkeypatch):

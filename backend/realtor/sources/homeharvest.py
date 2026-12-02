@@ -1,3 +1,4 @@
+import logging
 import time
 import warnings
 from collections.abc import Callable
@@ -9,6 +10,8 @@ from homeharvest.exceptions import AuthenticationError, HomeHarvestWarning
 
 from realtor.domain.listing import HomeType, Listing
 from realtor.sources.base import SourceBlocked, SourceError
+
+logger = logging.getLogger(__name__)
 
 _STYLE_MAP = {
     "SINGLE_FAMILY": HomeType.house,
@@ -116,11 +119,30 @@ class HomeHarvestSource:
         for i, location in enumerate(locations):
             if i > 0:
                 self._sleep(self._delay)
-            for row in self._scrape_one(location, updated_in_past_hours):
-                listing = to_listing(row)
-                if listing is not None and listing.source_id not in seen:
+            for listing in self._listings(location, updated_in_past_hours):
+                if listing.source_id not in seen:
                     seen[listing.source_id] = listing
         return list(seen.values())
+
+    def _listings(self, location: str, hours: int | None) -> list[Listing]:
+        """Map rows; skip a malformed one, but fail if every row is bad."""
+        rows = self._scrape_one(location, hours)
+        listings: list[Listing] = []
+        bad = 0
+        for row in rows:
+            try:
+                listing = to_listing(row)
+            except Exception:
+                bad += 1
+                logger.exception(
+                    "%s: skipping a malformed listing record", location
+                )
+                continue
+            if listing is not None:
+                listings.append(listing)
+        if rows and bad == len(rows):
+            raise SourceError(f"{location}: every listing record was malformed")
+        return listings
 
     def _scrape_one(self, location: str, hours: int | None) -> list[dict]:
         kwargs: dict[str, Any] = {"location": location, "listing_type": "for_sale"}

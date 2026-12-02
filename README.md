@@ -131,7 +131,7 @@ Listings are often incomplete, and the app never quietly drops a home for that:
 
 The app asks Realtor.com only for **for-sale listings in your locations**. Your criteria are never sent; all filtering happens locally on your own machine.
 
-- **Quick check:** fetches only listings added or updated since the last check. Default: every 4 hours (minimum 1 hour).
+- **Quick check:** asks for the area's listings newest-updated first, one page at a time, and stops paging once results are older than the last check, so usually only the first page or two is downloaded. Only listings added or updated since the last check are processed. Default: every 4 hours (minimum 1 hour).
 - **Full sweep:** fetches every for-sale listing in the area, and is the only check that can mark a listing off market. Default: once every 24 hours (minimum 24 hours).
 - **Check now:** runs a check immediately (a full sweep the first time, a quick check afterwards).
 - The first check of a new search does not notify you, since every home would be new.

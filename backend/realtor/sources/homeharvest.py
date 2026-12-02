@@ -6,7 +6,11 @@ from typing import Any
 
 import homeharvest
 import pandas as pd
-from homeharvest.exceptions import AuthenticationError, HomeHarvestWarning
+from homeharvest.exceptions import (
+    AuthenticationError,
+    HomeHarvestWarning,
+    RateLimitError,
+)
 
 from realtor.domain.listing import HomeType, Listing
 from realtor.sources.base import SourceBlocked, SourceError
@@ -145,7 +149,13 @@ class HomeHarvestSource:
         return listings
 
     def _scrape_one(self, location: str, hours: int | None) -> list[dict]:
-        kwargs: dict[str, Any] = {"location": location, "listing_type": "for_sale"}
+        # Sequential pages: with a recency window HomeHarvest sorts by
+        # last_update_date and stops paginating once results leave it.
+        kwargs: dict[str, Any] = {
+            "location": location,
+            "listing_type": "for_sale",
+            "parallel": False,
+        }
         if hours is not None:
             kwargs["updated_in_past_hours"] = hours
         try:
@@ -155,7 +165,7 @@ class HomeHarvestSource:
                 warnings.simplefilter("error", HomeHarvestWarning)
                 df = self._scrape(**kwargs)
             return df.to_dict("records")
-        except AuthenticationError as e:
+        except (AuthenticationError, RateLimitError) as e:
             raise SourceBlocked(f"{location}: blocked by listing source") from e
         except Exception as e:
             raise SourceError(f"{location}: {e}") from e

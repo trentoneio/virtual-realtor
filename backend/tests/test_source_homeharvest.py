@@ -158,17 +158,27 @@ def test_passes_recency_window(records):
     )
     source.fetch(["Boise, ID"], 4)
     source.fetch(["Boise, ID"], None)
+    # Sequential pages let HomeHarvest stop paginating once the
+    # last_update_date sort leaves the window.
     assert calls[0] == {
         "location": "Boise, ID",
         "listing_type": "for_sale",
         "updated_in_past_hours": 4,
+        "parallel": False,
     }
-    assert calls[1] == {"location": "Boise, ID", "listing_type": "for_sale"}
+    assert calls[1] == {
+        "location": "Boise, ID",
+        "listing_type": "for_sale",
+        "parallel": False,
+    }
 
 
-def test_403_raises_source_blocked():
+@pytest.mark.parametrize(
+    "exc", [AuthenticationError("403", response=None), RateLimitError("429")]
+)
+def test_block_raises_source_blocked(exc):
     def scrape(**kwargs):
-        raise AuthenticationError("403", response=None)
+        raise exc
 
     source = HomeHarvestSource(0, scrape=scrape, sleep=lambda s: None)
     with pytest.raises(SourceBlocked):
@@ -177,7 +187,7 @@ def test_403_raises_source_blocked():
 
 @pytest.mark.parametrize(
     "exc",
-    [NetworkError("down"), RateLimitError("429"), ValueError("bad"), OSError("x")],
+    [NetworkError("down"), ValueError("bad"), OSError("x")],
 )
 def test_other_error_raises_source_error(exc):
     def scrape(**kwargs):

@@ -4,7 +4,9 @@ from sqlalchemy import select
 
 from realtor.api.app import create_app
 from realtor.api.routes_searches import get_router, get_session
-from realtor.db.models import Job
+from realtor.config import get_settings
+from realtor.db.models import Job, Search, utcnow
+from realtor.routing.base import GeoPoint, RoutingError
 
 
 @pytest.fixture
@@ -110,6 +112,99 @@ def test_duplicate_name_conflict(client):
     assert resp.status_code == 409
     # Renaming to its own name (different case) is fine.
     assert client.put(f"/api/searches/{other}", json=body("DALLAS")).status_code == 200
+
+
+class FakeRouter:
+    def __init__(self, point=None, error=None):
+        self.point = point
+        self.error = error
+
+    def geocode(self, address):
+        if self.error:
+            raise self.error
+        return self.point
+
+
+def with_router(client, router):
+    client.app.dependency_overrides[get_router] = lambda: router
+
+
+def test_geocode_ok_and_not_found(client):
+    with_router(client, FakeRouter(GeoPoint(30.27, -97.74, "Austin, TX, USA")))
+    resp = client.post("/api/geocode", json={"address": "Austin"})
+    assert resp.status_code == 200
+    assert resp.json() == {"lat": 30.27, "lon": -97.74, "label": "Austin, TX, USA"}
+    with_router(client, FakeRouter(None))
+    resp = client.post("/api/geocode", json={"address": "zzzz"})
+    assert resp.status_code == 422
+    assert resp.json() == {
+        "detail": "Couldn't find that address — try adding the city and state."
+    }
+
+
+def test_geocode_routing_error_is_502(client):
+    with_router(client, FakeRouter(error=RoutingError("boom")))
+    resp = client.post("/api/geocode", json={"address": "Austin"})
+    assert resp.status_code == 502
+    assert resp.json() == {
+        "detail": "Couldn't reach the commute service — try again in a minute."
+    }
+
+
+def test_geocode_without_ors_key_is_503(client, monkeypatch):
+    monkeypatch.setenv("ORS_API_KEY", "")
+    get_settings.cache_clear()
+    try:
+        resp = client.post("/api/geocode", json={"address": "Austin"})
+    finally:
+        get_settings.cache_clear()
+    assert resp.status_code == 503
+    assert resp.json() == {
+        "detail": "Commute lookup needs an OpenRouteService key — "
+        "add ORS_API_KEY to .env."
+    }
+
+
+def test_check_now_enqueues_sweep_then_quick(client, db_session):
+    sid = client.post("/api/searches", json=body()).json()["id"]
+    resp = client.post(f"/api/searches/{sid}/check")
+    assert resp.status_code == 202
+    # Never swept: the queued sweep from creation is reused.
+    [job] = jobs(db_session)
+    assert resp.json() == {"job_id": job.id}
+    assert job.kind == "sweep"
+
+
+def test_check_now_enqueues_quick_after_first_sweep(client, db_session):
+    sid = client.post("/api/searches", json=body()).json()["id"]
+    search = db_session.get(Search, sid)
+    search.last_sweep_at = utcnow()
+    db_session.commit()
+    resp = client.post(f"/api/searches/{sid}/check")
+    assert resp.status_code == 202
+    [job] = jobs(db_session, "quick")
+    assert resp.json() == {"job_id": job.id}
+    assert job.status == "queued"
+    assert client.get(f"/api/searches/{sid}").json()["check_running"] is True
+    # Pressing again does not pile up duplicate jobs.
+    again = client.post(f"/api/searches/{sid}/check")
+    assert again.json() == {"job_id": job.id}
+
+
+def test_check_unknown_search_404(client):
+    assert client.post("/api/searches/99/check").status_code == 404
+
+
+def test_check_running_false_when_only_rescore_queued(client, db_session):
+    sid = client.post("/api/searches", json=body()).json()["id"]
+    for j in jobs(db_session):
+        j.status = "done"
+    db_session.commit()
+    client.put(
+        f"/api/searches/{sid}",
+        json={"name": "Austin", "criteria": criteria(rush_hour_padding_percent=5)},
+    )
+    assert client.get(f"/api/searches/{sid}").json()["check_running"] is False
 
 
 def test_delete_search(client, db_session):

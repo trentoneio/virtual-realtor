@@ -29,6 +29,20 @@ class SearchIn(BaseModel):
         return (v.strip() if v else v) or None
 
 
+class GeocodeIn(BaseModel):
+    address: str = Field(min_length=1)
+
+
+class GeocodeOut(BaseModel):
+    lat: float
+    lon: float
+    label: str
+
+
+class CheckOut(BaseModel):
+    job_id: int
+
+
 class SearchOut(SearchIn):
     id: int
     last_quick_at: datetime | None

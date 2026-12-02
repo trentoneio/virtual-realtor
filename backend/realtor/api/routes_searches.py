@@ -4,19 +4,29 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from realtor.api.schemas import SearchIn, SearchOut
+from realtor.api.schemas import (
+    CheckOut,
+    GeocodeIn,
+    GeocodeOut,
+    SearchIn,
+    SearchOut,
+)
 from realtor.config import get_settings
 from realtor.db.jobs import enqueue
 from realtor.db.models import Job, Search, utcnow
 from realtor.db.session import SessionLocal
 from realtor.domain.criteria import Criteria
 from realtor.domain.schedule import next_check_at
-from realtor.routing.base import RoutingProvider
+from realtor.routing.base import RoutingError, RoutingProvider
 from realtor.routing.ors import OrsProvider
 
 router = APIRouter()
 
-DUPLICATE = "A search with that name already exists."
+ROUTING_DOWN = "Couldn't reach the commute service — try again in a minute."
+ADDRESS_NOT_FOUND = (
+    "Couldn't find that address — try adding the city and state."
+)
+DUPLICATE ="A search with that name already exists."
 NO_ORS_KEY = (
     "Commute lookup needs an OpenRouteService key — add ORS_API_KEY to .env."
 )
@@ -137,3 +147,23 @@ def update_search(
 def delete_search(search_id: int, session: Session = Depends(get_session)):
     session.delete(_get_or_404(session, search_id))
     session.commit()
+
+
+@router.post("/api/geocode", response_model=GeocodeOut)
+def geocode(body: GeocodeIn, provider: RoutingProvider = Depends(get_router)):
+    try:
+        point = provider.geocode(body.address)
+    except RoutingError:
+        raise HTTPException(502, ROUTING_DOWN) from None
+    if point is None:
+        raise HTTPException(422, ADDRESS_NOT_FOUND)
+    return GeocodeOut(lat=point.lat, lon=point.lon, label=point.label)
+
+
+@router.post(
+    "/api/searches/{search_id}/check", status_code=202, response_model=CheckOut
+)
+def check_now(search_id: int, session: Session = Depends(get_session)):
+    search = _get_or_404(session, search_id)
+    kind = "quick" if search.last_sweep_at is not None else "sweep"
+    return CheckOut(job_id=enqueue(session, search.id, kind).id)

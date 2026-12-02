@@ -217,6 +217,18 @@ _KEPT_STATUSES = (Status.favorited.value, Status.ruled_out.value)
 OFF_MARKET_MISSES = 2
 
 
+def _mark_seen(
+    rows: dict[int, SearchListing], seen: set[int], now: datetime
+) -> None:
+    """Rows a sweep returned are on the market and in the area."""
+    for listing_id in seen:
+        sl = rows[listing_id]
+        sl.off_market = False
+        sl.out_of_area = False
+        sl.missed_sweeps = 0
+        sl.last_sweep_seen_at = now
+
+
 def _mark_off_market(
     rows: dict[int, SearchListing],
     seen: set[int],
@@ -230,13 +242,9 @@ def _mark_off_market(
     sweep (see FetchResult.incomplete) may have missed homes that are
     still for sale, so its misses do not count.
     """
+    _mark_seen(rows, seen, now)
     for listing_id, sl in rows.items():
-        if listing_id in seen:
-            sl.off_market = False
-            sl.out_of_area = False
-            sl.missed_sweeps = 0
-            sl.last_sweep_seen_at = now
-        elif not sl.out_of_area and not partial:
+        if listing_id not in seen and not sl.out_of_area and not partial:
             sl.missed_sweeps = (sl.missed_sweeps or 0) + 1
             if sl.missed_sweeps >= OFF_MARKET_MISSES:
                 sl.off_market = True
@@ -254,12 +262,11 @@ def _rebaseline(
     is not marked off market: unmarked rows stop being tracked, while
     favorites and rule-outs are kept as they are and flagged out of area.
     """
+    _mark_seen(rows, seen, now)
     for listing_id, sl in rows.items():
         if listing_id in seen:
-            sl.off_market = False
-            sl.out_of_area = False
-            sl.last_sweep_seen_at = now
-        elif sl.status in _KEPT_STATUSES:
+            continue
+        if sl.status in _KEPT_STATUSES:
             sl.out_of_area = True
         else:
             session.delete(sl)
@@ -361,7 +368,17 @@ def _apply_check(
     rebaseline = bool(search.rebaseline_pending)
     if kind == "sweep":
         seen = {row.id for _, row in fetched}
-        if rebaseline:
+        if rebaseline and (not listings or listings.incomplete):
+            # An empty or incomplete result may leave out homes that are
+            # still listed: drop nothing, and let the next complete
+            # sweep finish the re-baseline.
+            logger.warning(
+                "re-baseline of search %d deferred: %s",
+                search_id,
+                "; ".join(listings.incomplete) or "no homes returned",
+            )
+            _mark_seen(rows_by_listing, seen, now)
+        elif rebaseline:
             _rebaseline(session, rows_by_listing, seen, now)
             # Compare and clear: if the locations changed again during
             # this sweep, the next sweep must re-baseline for them.
@@ -463,8 +480,8 @@ def run_check(
         ):
             # Likely a soft block; trusting it would mark everything off
             # market. After a location change the new area may simply
-            # have no homes for sale, and the re-baseline never marks
-            # anything off market, so an empty result is accepted there.
+            # have no homes for sale; an empty result is accepted there
+            # but changes nothing (the re-baseline waits, see below).
             raise SourceError(EMPTY_SWEEP_MESSAGE)
         return _apply_check(
             session,

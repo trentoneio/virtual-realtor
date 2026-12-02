@@ -424,22 +424,46 @@ def test_rebaseline_flag_kept_if_locations_change_mid_sweep(db_session):
     assert search.rebaseline_pending is True
 
 
-def test_empty_rebaseline_sweep_is_accepted(db_session):
+def _assert_rebaseline_unfinished(db_session, search):
+    db_session.expire_all()
+    # Nothing is dropped or flagged: the homes may still be listed.
+    for source_id in ("seen", "fav", "out"):
+        sl = row_for(db_session, search, source_id)
+        assert sl is not None
+        assert not sl.out_of_area and not sl.off_market
+    search = db_session.get(Search, search.id)
+    assert search.rebaseline_pending is True  # the next sweep finishes it
+    assert search.last_error is None
+    assert search.last_sweep_at == T1
+
+
+def test_empty_rebaseline_sweep_keeps_rows_and_flag(db_session):
     search, source = _rebaseline_setup(db_session)
-    source.listings = []  # the new area has no homes for sale
+    source.listings = []  # the new area may have no homes, or a block
 
     check(db_session, search, "sweep", source, FakeRouter(), now=T1)
 
+    _assert_rebaseline_unfinished(db_session, search)
+
+
+def test_incomplete_rebaseline_sweep_keeps_rows_and_flag(db_session):
+    search, source = _rebaseline_setup(db_session)
+    source.listings = [make_listing("new-area")]
+    source.incomplete = ["Springfield, IL: 1 record(s) skipped"]
+
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    _assert_rebaseline_unfinished(db_session, search)
+    new = row_for(db_session, search, "new-area")
+    assert new is not None and new.notified is True  # still silent
+
+    # A later complete sweep finishes the re-baseline.
+    source.incomplete = []
+    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
     db_session.expire_all()
     assert row_for(db_session, search, "seen") is None
-    fav = row_for(db_session, search, "fav")
-    out = row_for(db_session, search, "out")
-    assert fav.out_of_area and not fav.off_market
-    assert out.out_of_area and not out.off_market
-    search = db_session.get(Search, search.id)
-    assert search.rebaseline_pending is False
-    assert search.last_error is None
-    assert search.last_sweep_at == T1
+    assert row_for(db_session, search, "fav").out_of_area is True
+    assert db_session.get(Search, search.id).rebaseline_pending is False
 
 
 def test_kept_row_seen_again_can_go_off_market(db_session):

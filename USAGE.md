@@ -2,18 +2,26 @@
 
 How to install, configure, run and use Virtual Realtor. The [README](README.md) has the short version; this is the full guide.
 
-Contents: [Requirements](#requirements) · [Install and first start](#install-and-first-start) · [Settings reference](#settings-reference-env) · [Applying changes](#applying-env-changes) · [Login](#login) · [Creating a search](#creating-a-search) · [Reading results](#reading-results) · [How scoring works](#how-scoring-works) · [Notifications](#notifications) · [Checks and schedule](#checks-and-schedule) · [Connecting your domain](#connecting-your-domain) · [Updating](#updating) · [Backups and restore](#backups-and-restore) · [Security](#security) · [Troubleshooting](#troubleshooting) · [Uninstall and reset](#uninstall-and-reset)
+Contents: [Requirements](#requirements) · [Install and first start](#install-and-first-start) · [Settings reference](#settings-reference-env) · [Applying changes](#applying-env-changes) · [Login](#login) · [Creating a search](#creating-a-search) · [Reading results](#reading-results) · [How scoring works](#how-scoring-works) · [Notifications](#notifications) · [Checks and schedule](#checks-and-schedule) · [Connecting your domain](#connecting-your-domain) · [Updating](#updating) · [Backups and restore](#backups-and-restore) · [Memory limits](#memory-limits-on-raspberry-pi-os) · [Security](#security) · [Troubleshooting](#troubleshooting) · [Uninstall and reset](#uninstall-and-reset)
 
 ## Requirements
 
-- **A Docker host.** A Raspberry Pi (64-bit OS, 4 GB recommended: the memory limits in `compose.yaml` are sized for it) or any machine running Docker with the Compose plugin (Compose v2). All images support arm64.
-- **Git**, to clone and update.
+- **A Docker host.** A Raspberry Pi (64-bit OS, 4 GB recommended: the memory limits in `compose.yaml` are sized for it) or any machine running Docker Engine with the Compose plugin (Compose v2). All images support arm64. Install Docker by following Docker's official instructions for Debian (Raspberry Pi OS 64-bit is Debian): <https://docs.docker.com/engine/install/debian/>. Make sure `docker compose version` works.
+- **Git**, to clone and update (`sudo apt install git`).
 - **A free OpenRouteService (ORS) key (optional).** Needed only for commutes: it looks up commute addresses and estimates drive, bike and walk times. Sign up at <https://openrouteservice.org> (no credit card) and create a token. Without it everything else works.
 - **The ntfy app (optional)**, for push notifications: [Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy) or [iOS](https://apps.apple.com/app/ntfy/id1625396347).
 - **An SMTP account (optional)**, if you want email notifications.
 - **A Cloudflare account and a domain (optional)**, only to reach the app from outside your home. See [Connecting your domain](#connecting-your-domain).
 
 ## Install and first start
+
+Before you start, let your user run Docker without `sudo`, then log out and back in so it takes effect, and find the Pi's address (you need it to open the app):
+
+```sh
+sudo usermod -aG docker $USER
+# log out and back in, then:
+hostname -I
+```
 
 1. **Clone the repository.**
 
@@ -40,9 +48,9 @@ Contents: [Requirements](#requirements) · [Install and first start](#install-an
    docker compose up -d --build
    ```
 
-   The first build takes a few minutes on a Pi. Start-up order: `realtor-init` runs once and exits, `realtor-db` starts, `realtor-api` runs the database migrations and becomes healthy (allow up to about a minute), then `realtor-worker` and `realtor-web` start. `docker compose ps` should list db, api, worker and web as running (`realtor-init` has exited, which is correct; `docker compose ps -a` shows it).
+   The first build takes a few minutes on a Pi. Start-up order: `realtor-init` runs once and exits and `realtor-db` starts and becomes healthy; `realtor-api` then runs the database migrations and becomes healthy (allow up to about a minute); only then do `realtor-worker` and `realtor-web` start. Until the api is healthy the web page is not up yet, so a browser refused at first is normal. `docker compose ps` should list db, api, worker and web as running (`realtor-init` has exited, which is correct; `docker compose ps -a` shows it).
 
-6. **Open `http://<pi-ip>:8095`** from any device on your network (`8095` is the default `PORT`). Create a search (see [Creating a search](#creating-a-search)) and its first full check starts automatically.
+6. **Open `http://<pi-ip>:8095`** (the address from `hostname -I`) from any device on your network (`8095` is the default `PORT`). Create a search (see [Creating a search](#creating-a-search)) and its first full check starts automatically.
 
 Login is off by default. That is fine on a trusted home network; turn it on (see [Login](#login)) before you connect a domain, and never forward port 8095 on your router.
 
@@ -87,7 +95,7 @@ After editing `.env`, run this in the project folder:
 docker compose up -d
 ```
 
-Compose recreates the containers whose settings changed. If a change does not seem to take effect, force it with `docker compose up -d --force-recreate`. Changing `PORT`, `BIND_ADDR` or `ALLOWED_HOSTS` recreates `realtor-web`; changing `AUTH_ENABLED`, `ORS_*` or `APP_BASE_URL` recreates the api and worker. Changing the `POSTGRES_PASSWORD` here does not change the database's password (see [Install](#install-and-first-start)).
+Compose recreates the containers whose settings changed. If a change does not seem to take effect, force it with `docker compose up -d --force-recreate`. Because the api and worker read the whole `.env` file, any edit to it recreates both of them (a restart of a few seconds; running jobs are cut short and retried); `PORT`, `BIND_ADDR` and `ALLOWED_HOSTS` also recreate `realtor-web`. Changing the `POSTGRES_PASSWORD` here does not change the database's password (see [Install](#install-and-first-start)).
 
 ## Login
 
@@ -105,7 +113,7 @@ One shared login for the household. It is switched on in `.env`, not in the app,
    It looks like `Virtual Realtor setup code: K7QM-4XPA`. A code is printed when the api starts with login on and no login exists, so only someone with access to the Pi can create the account. A new code is printed each time the api restarts while no login exists (the old one stops working).
 3. Open the app. It shows **Create your login**: pick a username, a password of at least 12 characters, confirm it, and enter the setup code (letter case and the dash do not matter). The username is 1 to 64 ordinary characters. You are signed in straight away. Share the username and password with the rest of the household.
 
-After that the app shows **Sign in** (username and password) to anyone without a session, and **Sign out** is in the header.
+After that the app shows **Sign in** (username and password) to anyone without a session, and **Sign out** is in the header. The header also has a **Light mode** / **Dark mode** button (dark is the default; your choice is remembered in the browser).
 
 ### Sessions
 
@@ -215,7 +223,7 @@ See [Notifications](#notifications) and [Checks and schedule](#checks-and-schedu
 
 ### Editing a search
 
-**Edit** (or **Edit criteria** on the results page) opens the same form. Saving criteria changes re-scores your existing homes straight away, without fetching again. Changing the locations also starts a full sweep of the new area. Locations cannot be changed while a check or re-score for that search is queued or running: the form says "A check is running — change the locations when it finishes." (the API's 409 reads "A check is running for this search. Try again when it finishes."). Every other edit is allowed.
+**Edit** (or **Edit criteria** on the results page) opens the same form. Saving criteria changes queues a re-score of your existing homes, without fetching again; the worker starts it on its next poll (up to `WORKER_POLL_SECONDS`, 30 seconds by default). Changing the locations also starts a full sweep of the new area. Locations cannot be changed while a check or re-score for that search is queued or running: the form says "A check is running — change the locations when it finishes." (the API's 409 reads "A check is running for this search. Try again when it finishes."). Every other edit is allowed.
 
 ## Reading results
 
@@ -253,7 +261,7 @@ A home's status is one of **new**, **seen**, **favorited** or **ruled out**, plu
 | **NEW** | You haven't opened it yet. |
 | **PRICE ↓$X** | The price dropped by $X, within the last 14 days. |
 | **PRICE ↓$X since you ruled it out** | A ruled-out home whose price fell by more than your price-drop threshold since you ruled it out. It returns to the New tab. Needs a threshold above 0. |
-| **OFF MARKET** | The home was not returned by two full sweeps in a row. Off-market homes are hidden from New and All matches; they show on Shortlist and Ruled out so you can see a favorite is gone. |
+| **OFF MARKET** | The home was not returned by two complete full sweeps in a row. Off-market homes are hidden from New and All matches; they show on Shortlist and Ruled out so you can see a favorite is gone. |
 
 ### The score and its breakdown
 
@@ -322,6 +330,8 @@ The title is "Virtual Realtor: *search name*" and the message joins the parts wi
 
 **Push (ntfy).** Install the ntfy app, subscribe to a topic name of your choosing, and enter the same topic in the search's **ntfy topic** field. Make the name unguessable (for example `homes-k3v9x2qa7m`), because anyone who knows a topic on the public server can read it. To use your own ntfy server, set `NTFY_SERVER`.
 
+**Checking that notifications work.** The first check is silent and there is no test button, so test the channel yourself: subscribe to your topic in the ntfy app, then send a test message from any computer: `curl -d "test" ntfy.sh/<your-topic>` (with your own server, use its address). If it arrives, the app can reach you too. After that, the first real notification comes with the next check that finds a new matching home, which can take a day or more on a quiet search. For email, you can check the worker log (`docker logs realtor-worker`) for "failed to send" errors after a check that found something.
+
 **Email.** Set `SMTP_HOST` (and `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`) in `.env`, run `docker compose up -d`, then enter a recipient in the search's **Email** field. It can be used in addition to push. The subject is the title above; the body is the message and the link. The connection always uses STARTTLS (port 587); port 465 does not work. The email field is ignored when `SMTP_HOST` is empty.
 
 ## Checks and schedule
@@ -336,10 +346,10 @@ The app asks Realtor.com (through [HomeHarvest](https://github.com/Bunsly/HomeHa
 - The scheduler runs a full sweep when none has happened yet or the sweep interval has passed, otherwise a quick check when the quick interval has passed since the last check of either kind.
 - **After an error, the search backs off** for one quick interval (at least an hour) before the scheduled retry. **Check now** is not held back.
 - A failed or blocked check changes nothing: no statuses are updated and nothing is marked off market. The error is shown on the results page and on the home page.
-- A home is marked **off market** only after **two full sweeps in a row** did not return it. Seeing it again in any check, quick or full, puts it back on the market and resets the count; quick checks never count as a miss.
+- A home is marked **off market** only after **two full sweeps in a row** did not return it. Seeing it again in any check, quick or full, puts it back on the market and resets the count; quick checks never count as a miss, and an incomplete sweep (below) neither counts a miss nor resets the count.
 - A sweep is **incomplete** when homes may be missing from it: a location came within 200 of Realtor.com's 10,000-listing cap, a location returned nothing while others returned homes, or some listing records could not be read. An incomplete sweep still adds and updates the homes it returned, but **marks nothing off market**. The results page shows "⚠ Some areas returned incomplete results: ..." with the area and reason (for example `Boise, ID (no homes returned)`) until a complete full sweep. Split a very large area into smaller locations to stay under the cap.
 - A full sweep that returns no homes at all, for a search that already has homes, is treated as a likely block and fails with "Last check failed: The listing site returned no homes for this area", rather than marking everything off market. A brand-new search, or the first sweep after a location change, accepts an empty result.
-- Editing your criteria re-scores existing listings straight away. Commute times are cached and only recomputed when a destination or travel mode changes.
+- Editing your criteria queues a re-score of existing listings; the worker picks it up on its next poll (up to `WORKER_POLL_SECONDS`, 30 seconds by default). Commute times are cached and only recomputed when a destination or travel mode changes.
 - Each home remembers which of your locations returned it. Changing a search's locations also starts a full sweep of the new area, and homes it adds are not announced as new. Homes from a removed location are never called off market: they stop being tracked (and disappear), except favorites and ruled-out homes, which stay as they are, marked as out of the area. This happens even if the new area returns nothing. Homes from locations you kept follow the normal rules above.
 - Locations cannot be changed while a check or re-score for that search is queued or running (a check for the old area could otherwise be mistaken for one of the new area). If the locations still change while a sweep runs, that sweep counts no misses and the next one handles the change as above.
 
@@ -387,6 +397,8 @@ The household members only need their email inbox (or Google account); nobody ne
 
 ## Updating
 
+Back up first (see [Backups and restore](#backups-and-restore)), then:
+
 ```sh
 git pull
 docker compose up -d --build
@@ -394,32 +406,79 @@ docker compose up -d --build
 
 Migrations run automatically when the api starts. Your data in `./data` is kept.
 
-Base images are pinned to a version tag (`postgres:17-alpine`, `python:3.12-slim`, `node:22-alpine`, `nginxinc/nginx-unprivileged:1.30-alpine`, `alpine:3.23`); `docker compose build --pull` fetches the latest patch release of those tags. To move to a newer version, edit the tag in `backend/Dockerfile`, `frontend/Dockerfile` or `compose.yaml` and rebuild. For cloudflared, change the tag in its `compose.yaml` to a newer [release](https://github.com/cloudflare/cloudflared/releases) and run `docker compose up -d` there.
-
-Upgrading from a version before the login and hardening changes: the containers are now named `realtor-*`, and `web` listens on 8080 (LAN, published as `PORT`) and 8081 (tunnel) inside the container. Run `docker compose up -d --build` as usual.
+Base images are pinned to a version tag (`postgres:17-alpine`, `python:3.12-slim`, `node:22-alpine`, `nginxinc/nginx-unprivileged:1.30-alpine`, `alpine:3.23`); `docker compose build --pull` fetches the latest patch release of those tags. To move to a newer version, edit the tag in `backend/Dockerfile`, `frontend/Dockerfile` or `compose.yaml` and rebuild. For cloudflared, find the newest tag on [Docker Hub](https://hub.docker.com/r/cloudflare/cloudflared/tags) (or the [releases](https://github.com/cloudflare/cloudflared/releases) page), check it exists with `docker manifest inspect cloudflare/cloudflared:<tag>`, change the tag in its `compose.yaml` and run `docker compose up -d` there. The pinned `2026.11.1` was confirmed to exist; `2026.11.2` was the newest at the time of writing.
 
 ## Backups and restore
 
-Everything that must survive lives under `./data/` on the host: `./data/postgres` (the database: searches, results, statuses, sessions) and `./data/auth` (the login file). Back that directory up to keep your searches and statuses. If the login file is lost, just create the login again.
+What to keep:
 
-Files in there are owned by the containers' users (`./data/auth` by uid 10001), so copy with `sudo`, and use `-a` so ownership and permissions are kept. For a consistent copy of the database, stop the stack first:
+- **The database** (searches, results, statuses, sessions): the most important part.
+- **`.env`**: it holds `POSTGRES_PASSWORD`, which is baked into `./data/postgres` when it is first created, plus your ORS and SMTP secrets. Keep it somewhere private; anyone with it has those keys.
+- **`./data/auth`** (the login file `user.json`): optional. If it is lost, you just create the login again.
+
+Everything the app stores is under `./data/` on the host (`./data/postgres` and `./data/auth`).
+
+### Backup while it runs (recommended)
+
+A database dump works while the app is running:
+
+```sh
+mkdir -p ~/vr-backups
+docker exec realtor-db pg_dump -U realtor realtor | gzip > ~/vr-backups/db-$(date +%F).sql.gz
+cp .env ~/vr-backups/env
+sudo cp -a data/auth/user.json ~/vr-backups/user.json
+```
+
+(`realtor-db` is the container, `realtor` both the database user and the database; no password is needed from inside the container.) Check the dump is not empty: `gzip -t ~/vr-backups/db-*.sql.gz && ls -l ~/vr-backups`.
+
+A simple nightly schedule with root's crontab (`sudo crontab -e`; change `/home/pi` to your home folder; `%` must be written `\%` in cron):
+
+```cron
+30 3 * * * cd /home/pi/virtual-realtor && mkdir -p /home/pi/vr-backups && docker exec realtor-db pg_dump -U realtor realtor | gzip > /home/pi/vr-backups/db-$(date +\%F).sql.gz; cp -a .env data/auth/user.json /home/pi/vr-backups/ 2>/dev/null; find /home/pi/vr-backups -name 'db-*.sql.gz' -mtime +30 -delete
+```
+
+Copy the backup folder off the Pi now and then (another machine, a USB drive): a backup on the same SD card does not survive the card failing.
+
+### Backup of the whole data folder (stopped)
+
+Files in `./data` are owned by the containers' users (`./data/auth` by uid 10001, `./data/postgres` by the database user), so copy with `sudo` and use `-a` so ownership and permissions are kept. Stop the stack first so the database files are consistent:
 
 ```sh
 docker compose stop
 sudo cp -a data /path/to/backup/data-$(date +%F)
+cp .env /path/to/backup/env
 docker compose start
 ```
 
-To restore, stop the stack, put the copy back with ownership intact, and start again:
+### Restore from a dump
+
+This works on a new Pi or a fresh start, and does not need the old `POSTGRES_PASSWORD` (the new database gets whatever is in your `.env`). Start from a clone with a `.env` that has a `POSTGRES_PASSWORD`.
 
 ```sh
 docker compose down
-sudo mv data data.old
+sudo mv data data.old-$(date +%F)          # keep the old folder instead of deleting it
+docker compose up -d db
+# wait until this prints 2 (the database restarts once while setting itself up):
+docker logs realtor-db 2>&1 | grep -c "ready to accept connections"
+gunzip -c ~/vr-backups/db-2026-01-31.sql.gz | docker exec -i realtor-db psql -U realtor -d realtor -v ON_ERROR_STOP=1
+docker compose up -d --build
+```
+
+`data.old-<date>` is renamed each time, so an earlier leftover never clashes; delete it with `sudo rm -rf` once you are happy. To bring the login back too, after the last command: `sudo cp ~/vr-backups/user.json data/auth/user.json && sudo chown 10001:10001 data/auth/user.json && sudo chmod 600 data/auth/user.json && docker restart realtor-api` (or just create the login again).
+
+### Restore a copy of the data folder
+
+This needs the same `.env` as when the copy was taken (the same `POSTGRES_PASSWORD`), the same Postgres major version (17, as pinned in `compose.yaml`) and the same CPU architecture (for example arm64 to arm64). Otherwise use a dump.
+
+```sh
+docker compose down
+sudo mv data data.old-$(date +%F)
 sudo cp -a /path/to/backup/data-2026-01-31 data
+cp /path/to/backup/env .env
 docker compose up -d
 ```
 
-A plain `cp` (without `-a` or `sudo`) makes the files yours, and the containers then can't read them: the database won't start, and the api refuses to start on an unreadable login file (fix with `sudo chown -R 10001:10001 data/auth`; for the database, restore again with `sudo cp -a`). Rebuilding images or `docker compose down -v` never touches `./data`.
+A plain `cp` (without `-a` or `sudo`) makes the files yours, and the containers then can't read them: the database won't start, and the api refuses to start on an unreadable login file (fix with `sudo chown -R 10001:10001 data/auth`; for the database, restore again with `sudo cp -a`).
 
 ## Memory limits on Raspberry Pi OS
 
@@ -460,13 +519,63 @@ sudo iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.1.1 -p tcp --dport 53 -
 sudo iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.1.10 -p tcp --dport 587 -j ACCEPT
 ```
 
-Check the order with `sudo iptables -L DOCKER-USER -n --line-numbers`: the ACCEPT lines must be listed above the REJECT. These rules are lost on reboot; save them with your distribution's tool (for example the `iptables-persistent` package).
+Check the order with `sudo iptables -L DOCKER-USER -n --line-numbers`: the ACCEPT lines must be listed above the REJECT.
+
+If you point `NTFY_SERVER` or `ORS_BASE_URL` at a server on your LAN (your own ntfy, a self-hosted ORS), it needs an exception like the SMTP one: another ACCEPT line for that address and its port (for example `-d 192.168.1.20 -p tcp --dport 443`, or 80 for plain http). The same goes for any LAN SMTP server.
+
+Docker normally gives its networks addresses from `172.16.0.0/12`, but if those run out (many Compose projects) it falls back to `192.168.x.x` ranges, which would overlap your LAN and escape the `-s 172.16.0.0/12` rule. After each `docker compose up`, check that `docker network inspect virtual-realtor_front virtual-realtor_back --format '{{(index .IPAM.Config 0).Subnet}}'` prints `172.x` addresses.
+
+### Keep the rules after a reboot
+
+The rules are lost on reboot. A small systemd service adds them again after Docker starts, without adding duplicates (`iptables -C` checks for a rule before `-I` inserts it). Edit the addresses at the top, then create `/usr/local/sbin/realtor-lan-rules`:
+
+```sh
+#!/bin/sh
+# Keep Docker containers off the home LAN (see USAGE.md). Safe to re-run.
+set -eu
+CONTAINERS=172.16.0.0/12
+LAN=192.168.1.0/24
+rule() { iptables -C DOCKER-USER "$@" 2>/dev/null || iptables -I DOCKER-USER "$@"; }
+
+rule -s "$CONTAINERS" -d "$LAN" -m conntrack --ctstate NEW -j REJECT
+# Only if /etc/resolv.conf lists a LAN resolver (example address):
+rule -s "$CONTAINERS" -d 192.168.1.1 -p udp --dport 53 -j ACCEPT
+rule -s "$CONTAINERS" -d 192.168.1.1 -p tcp --dport 53 -j ACCEPT
+# Only if you use a LAN mail server (example address and port):
+# rule -s "$CONTAINERS" -d 192.168.1.10 -p tcp --dport 587 -j ACCEPT
+```
+
+Delete the lines you don't need (as above, the REJECT line comes first and the ACCEPT lines after it, so on a fresh boot the ACCEPT lines end up above the REJECT). Then:
+
+```sh
+sudo chmod 755 /usr/local/sbin/realtor-lan-rules
+sudo tee /etc/systemd/system/realtor-lan-rules.service >/dev/null <<'EOF'
+[Unit]
+Description=Keep Docker containers off the home LAN
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/realtor-lan-rules
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now realtor-lan-rules.service
+sudo iptables -L DOCKER-USER -n --line-numbers
+```
+
+`PartOf=docker.service` makes the service run again whenever Docker restarts. To remove the rules: `sudo systemctl disable --now realtor-lan-rules.service`, then delete the lines with `sudo iptables -D DOCKER-USER <line number>`.
 
 ## Troubleshooting
 
 **The setup code isn't shown.** `AUTH_ENABLED` must be `true` in `.env` and applied (`docker compose up -d`). A code is printed only when the api starts with login on and no login exists; if a login already exists the app shows **Sign in** instead. Search the whole log: `docker logs realtor-api 2>&1 | grep "setup code"` (the `2>&1` matters). If the log is gone or the code was lost, `docker restart realtor-api` prints a fresh one. If the api won't start, see "login file" in [Login](#if-the-login-file-is-damaged).
 
-**"A check is running for this search" (409) when saving.** You changed the locations while a check or re-score was queued or running. Wait for **Checking…** to finish (the results page shows it; a re-score after an edit takes seconds, a sweep minutes) and save again.
+**"A check is running for this search" (409) when saving.** You changed the locations while a check or re-score was queued or running. Wait for **Checking…** to finish (the results page shows it; a re-score after an edit takes seconds once the worker picks it up, a sweep minutes) and save again.
 
 **"⚠ Some areas returned incomplete results".** The last full sweep may have missed homes, so nothing was marked off market. Common causes: one location returned nothing while another did (a flaky page, or a place with nothing for sale, or a misspelled location), a location near the 10,000-listing cap, or unreadable records. It clears on the next complete sweep. If one area keeps failing, check its spelling, or split a big area into smaller locations.
 
@@ -476,13 +585,19 @@ Check the order with `sudo iptables -L DOCKER-USER -n --line-numbers`: the ACCEP
 
 **Find fails with 503 / "Commute lookup needs an OpenRouteService key".** `ORS_API_KEY` is empty. Add it to `.env` and run `docker compose up -d`. If the key is set but Find says "Couldn't reach the commute service", ORS is down or rejecting the key (or its rate limit was hit): wait a minute, and check the key. Commutes already saved show "unavailable" until routing works.
 
-**Can't reach the app on port 8095.** Check `docker compose ps` (is `realtor-web` up? is `realtor-api` healthy?), `docker logs realtor-web`, that you use the Pi's address and your `PORT`, that `BIND_ADDR` is `0.0.0.0` or the Pi's LAN address, and that no firewall blocks the port. Opening it from the Pi itself with `curl -I http://localhost:8095` separates a Pi problem from a network one. If the web page loads but says it can't reach the server, the api is down: `docker logs realtor-api`.
+**Can't reach the app on port 8095.** Check `docker compose ps` (is `realtor-web` up? is `realtor-api` healthy?), `docker logs realtor-web`, that you use the Pi's address and your `PORT`, that `BIND_ADDR` is `0.0.0.0` or the Pi's LAN address, and that no firewall blocks the port. Opening it from the Pi itself with `curl -I http://localhost:8095` separates a Pi problem from a network one (if `ALLOWED_HOSTS` is set, add `-H "Host: <a name from the list>"`, or list `localhost`). If the web page loads but says it can't reach the server, the api is down: `docker logs realtor-api`.
 
 **The browser gets no reply or "connection reset", and `ALLOWED_HOSTS` is set (444).** The LAN port only answers the Host names listed in `ALLOWED_HOSTS`. Use one of those names exactly as listed (for example the IP address, or `pi.local`), add the name you are using, or empty the setting. A name with a character other than letters, digits and `. : _ -` stops `realtor-web` from starting: see `docker logs realtor-web`.
 
 **Signing in works but you land back on Sign in.** The browser isn't keeping the session cookie. The https address and the http address do not share a session, so sign in on the one you are using. Check that cookies are allowed for the site and that the device's clock is right. If you just reset the login file, everyone has to sign in again. If you reach the app through the tunnel, the hostname must go to `http://realtor-web:8081` (see [Connecting your domain](#connecting-your-domain)); plain http through the tunnel is redirected to https.
 
 **"Login is off. Set AUTH_ENABLED=true before using the domain."** You reached the app through the tunnel while `AUTH_ENABLED` is false. Turn login on and create the account.
+
+**"required variable POSTGRES_PASSWORD is missing a value" (or "set POSTGRES_PASSWORD in .env").** Compose won't start without it. Set `POSTGRES_PASSWORD` in `.env` (not a shell variable), in the same folder you run `docker compose` from.
+
+**"password authentication failed for user realtor" in `docker logs realtor-api`, and the api never becomes healthy.** `POSTGRES_PASSWORD` in `.env` no longer matches the one the database was created with (it is fixed when `./data/postgres` is first created). Put the old value back in `.env` and run `docker compose up -d`. If it is lost, the only way is to reset the data: [restore a backup](#backups-and-restore), or delete `./data/postgres` (this deletes all searches and results; see [Uninstall and reset](#uninstall-and-reset)).
+
+**"Too many sign-in attempts right now — try again shortly." (429).** Many sign-ins were being checked at once (the app does at most two password checks at the same time, to protect the Pi). Wait a few seconds and try again. It is different from the lockout messages ("Too many failed attempts...") and from nginx's "Too many attempts. Wait a minute and try again.".
 
 **Memory problems (containers killed or the Pi slow).** Check `docker stats` and `dmesg | grep -i oom`. If the limits aren't enforced, a runaway container can use all memory: see [Memory limits](#memory-limits-on-raspberry-pi-os). Use fewer or smaller locations (a sweep of a big area is the heaviest job).
 
@@ -492,8 +607,9 @@ Check the order with `sudo iptables -L DOCKER-USER -n --line-numbers`: the ACCEP
 
 - **Stop it** (keeps everything): `docker compose stop`. Start again with `docker compose start`.
 - **Remove the containers and networks:** `docker compose down`. Stop `cloudflared` first, or Compose can't remove the `realtor-proxy` network while it is attached. Your data stays in `./data`.
-- **What `docker compose down -v` does:** it also removes named volumes, but this project has none: everything is stored in `./data` on the host, so `-v` deletes nothing and `down`, `down -v` and rebuilding the images never lose data.
-- **Remove the images too:** `docker compose down --rmi local`.
+- **What `docker compose down -v` does:** it also removes named volumes, but this project has none: everything is stored in `./data` on the host, so `-v` deletes nothing, and `down`, `down -v` and rebuilding the images never lose data.
+- **Remove the images too:** `docker compose down --rmi local` removes only the images built here (the api/worker and web images). The base images they were built from (`postgres`, `alpine`, `python`, `node`, `nginxinc/nginx-unprivileged`) stay until you run `docker image rm <image>` or `docker image prune -a`.
 - **Delete all data and start fresh:** `docker compose down`, then `sudo rm -rf data` (this deletes every search, result and the login), then `docker compose up -d --build`. Keep `.env` if you want the same settings, but note a new database gets whatever `POSTGRES_PASSWORD` is in `.env` at that time.
 - **Delete only the login:** `sudo rm data/auth/user.json` (see [Login](#forgot-the-password-or-want-to-change-it)).
-- **Remove it entirely:** after `docker compose down`, delete the project folder with `sudo rm -rf` (the `data` folder is owned by container users).
+- **Remove it entirely:** first save what you want to keep: your `.env` and any backups (see [Backups and restore](#backups-and-restore)); they are lost with the folder. Then `docker compose down` and delete the project folder with `sudo rm -rf` (the `data` folder is owned by container users).
+- **If you connected a domain,** also clean up Cloudflare: in the tunnel's `cloudflared` folder run `docker compose down` (add `--rmi all` to remove its image), delete the tunnel and its public hostname in the Zero Trust dashboard (Networks → Tunnels), delete the DNS record for the hostname if one is left in the DNS settings, and delete the Cloudflare Access application if you made one. Then delete the cloudflared folder.

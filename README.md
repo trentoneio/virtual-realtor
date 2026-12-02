@@ -5,7 +5,6 @@ A self-hosted home-search assistant for US buyers. You fill in a realtor-style i
 It runs on a Raspberry Pi (or any Docker host) on your home network. Everything is free to run: no paid API and no credit card.
 
 <!-- Screenshot: add docs/images/results-page.png and link it here. -->
-*Screenshot placeholder: the results page with the map on the left and ranked listing cards on the right.*
 
 ## What it does
 
@@ -31,7 +30,7 @@ Four services, plus a one-shot helper, run by Docker Compose:
 
 Networks: `front` (web and api), `back` (api, worker and db) and `realtor-proxy` (web, plus an optional `cloudflared` you run separately).
 
-Everything that must survive lives under `./data/` on the host (`./data/postgres` and `./data/auth`), so `docker compose down -v` or rebuilding the images loses nothing.
+Everything that must survive lives under `./data/` on the host (`./data/postgres` and `./data/auth`), so rebuilding the images loses nothing.
 
 Listings come from [HomeHarvest](https://github.com/Bunsly/HomeHarvest) (which reads Realtor.com). Routing and address lookup use the hosted [OpenRouteService](https://openrouteservice.org) (ORS) free tier. The listing source, routing provider and notifier are separate interfaces so they can be swapped later.
 
@@ -47,7 +46,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Then open `http://<pi-ip>:8095` from any device on your network and create a search.
+Then open `http://<pi-ip>:8095` (find the address with `hostname -I`) from any device on your network and create a search.
 
 **See [USAGE.md](USAGE.md) for the full guide:** every `.env` setting, login, commutes, notifications, connecting a domain, updating, backups, security and troubleshooting.
 

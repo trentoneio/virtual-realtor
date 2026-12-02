@@ -30,8 +30,17 @@ class OrsProvider:
             resp = self._client.request(method, url, **kwargs)
             resp.raise_for_status()
             data = resp.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise RoutingError(f"ORS request failed: {exc}") from exc
+        except httpx.HTTPStatusError as exc:
+            # Never interpolate exc: its text includes the URL (and api_key).
+            raise RoutingError(
+                f"ORS request failed with HTTP {exc.response.status_code}"
+            ) from None
+        except httpx.HTTPError as exc:
+            raise RoutingError(
+                f"ORS request failed: {type(exc).__name__}"
+            ) from None
+        except ValueError:
+            raise RoutingError("ORS returned a non-JSON response") from None
         if not isinstance(data, dict):
             raise RoutingError("ORS returned an unexpected response body")
         return data

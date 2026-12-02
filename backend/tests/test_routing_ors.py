@@ -52,6 +52,17 @@ def test_geocode_http_error_raises(provider):
 
 
 @respx.mock
+def test_geocode_error_does_not_leak_api_key():
+    p = OrsProvider(api_key="SECRET-KEY", base_url=BASE)
+    respx.get(f"{BASE}/geocode/search").mock(return_value=httpx.Response(500))
+    with pytest.raises(RoutingError) as info:
+        p.geocode("x")
+    p.close()
+    assert "SECRET-KEY" not in str(info.value)
+    assert "500" in str(info.value)
+
+
+@respx.mock
 def test_durations_converts_seconds_and_nulls(provider):
     route = respx.post(f"{BASE}/v2/matrix/driving-car").mock(
         return_value=httpx.Response(200, json={"durations": [[600.0], [None]]})

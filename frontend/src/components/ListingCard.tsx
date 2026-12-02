@@ -107,7 +107,7 @@ export default function ListingCard({ listing: l, selected, onSelect, onStatus }
                 {ruledOut ? "↺ Restore" : "✕ Rule out"}
               </button>
               {l.url && (
-                <a className="btn" href={l.url} target="_blank" rel="noreferrer">
+                <a className="btn" href={l.url} target="_blank" rel="noopener noreferrer">
                   View on Realtor.com ↗
                 </a>
               )}

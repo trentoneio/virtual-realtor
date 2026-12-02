@@ -59,10 +59,6 @@ export default function ResultsPage() {
   const running = s.check_running || checkNow.isPending;
   const padded = rows.some((l) => l.commutes.some((c) => c.padded));
 
-  function pick(listingId: number | null) {
-    setSelectedId(listingId);
-  }
-
   return (
     <div className="results">
       <div className="results-head">
@@ -76,7 +72,7 @@ export default function ResultsPage() {
               className={t === tab ? "tab on" : "tab"}
               onClick={() => {
                 setTab(t);
-                pick(null);
+                setSelectedId(null);
               }}
             >
               {label}
@@ -111,7 +107,7 @@ export default function ResultsPage() {
             listings={rows}
             destinations={s.criteria.commutes}
             selectedId={selectedId}
-            onSelect={pick}
+            onSelect={setSelectedId}
           />
         </div>
         <div className="list-pane">
@@ -134,7 +130,7 @@ export default function ResultsPage() {
               key={l.listing_id}
               listing={l}
               selected={l.listing_id === selectedId}
-              onSelect={() => pick(l.listing_id)}
+              onSelect={() => setSelectedId(l.listing_id)}
               onStatus={(status) =>
                 setStatus.mutateAsync({ listingId: l.listing_id, status })
               }

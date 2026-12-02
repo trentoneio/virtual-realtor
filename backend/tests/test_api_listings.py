@@ -212,3 +212,22 @@ def test_unknown_listing_404(client, db_session, search):
     assert resp.json() == {"detail": "Search not found."}
     resp = client.post("/api/searches/999/mark-all-seen")
     assert resp.status_code == 404
+
+
+def test_unavailable_commute_serializes(client, db_session, search):
+    add(
+        db_session,
+        search,
+        1,
+        commutes=[
+            {
+                "label": "Alex → office",
+                "minutes": None,
+                "estimated": True,
+                "padded": False,
+            }
+        ],
+    )
+    resp = client.get(url(search))
+    assert resp.status_code == 200
+    assert resp.json()["listings"][0]["commutes"][0]["minutes"] is None

@@ -73,7 +73,7 @@ class BreakdownOut(BaseModel):
 
 class CommuteOut(BaseModel):
     label: str
-    minutes: float
+    minutes: float | None
     estimated: bool
     padded: bool
 

@@ -262,25 +262,89 @@ def test_every_record_bad_raises_source_error(records, monkeypatch):
         source.fetch(["Boise, ID"], None)
 
 
-def test_result_at_cap_marks_location_truncated(records, caplog):
+def by_location(rows_for):
     def scrape(location, **kwargs):
-        rows = records[:3] if location == "Boise, ID" else records[3:4]
-        return pd.DataFrame(rows)
+        return pd.DataFrame(rows_for[location])
 
+    return scrape
+
+
+def test_result_near_cap_marks_sweep_incomplete(records, caplog):
+    # Within 200 rows of the cap counts as capped.
     source = HomeHarvestSource(
-        0, scrape=scrape, sleep=lambda s: None, result_cap=3
+        0,
+        scrape=by_location({"Boise, ID": records[:3], "Meridian, ID": records[3:4]}),
+        sleep=lambda s: None,
+        result_cap=203,
     )
     with caplog.at_level("WARNING"):
         result = source.fetch(["Boise, ID", "Meridian, ID"], None)
 
     assert isinstance(result, FetchResult)
-    assert result.truncated == ["Boise, ID"]
+    assert result.incomplete == ["Boise, ID: result cap reached"]
     assert len(result) == 4  # homes are still returned
     assert "Boise, ID" in caplog.text and "cap" in caplog.text
 
 
-def test_result_below_cap_is_complete(records):
+def test_result_below_cap_margin_is_complete(records):
     source = HomeHarvestSource(
-        0, scrape=fake_scrape(records[:2]), sleep=lambda s: None, result_cap=3
+        0, scrape=fake_scrape(records[:2]), sleep=lambda s: None, result_cap=203
     )
-    assert source.fetch(["Boise, ID"], None).truncated == []
+    assert source.fetch(["Boise, ID"], None).incomplete == []
+
+
+def test_empty_location_beside_others_marks_incomplete(records, caplog):
+    source = HomeHarvestSource(
+        0,
+        scrape=by_location({"Boise, ID": records[:2], "Meridian, ID": []}),
+        sleep=lambda s: None,
+    )
+    with caplog.at_level("WARNING"):
+        result = source.fetch(["Boise, ID", "Meridian, ID"], None)
+    assert result.incomplete == ["Meridian, ID: no results"]
+    assert len(result) == 2
+    assert "Meridian, ID" in caplog.text
+
+
+def test_every_location_empty_is_not_incomplete():
+    source = HomeHarvestSource(
+        0,
+        scrape=by_location({"Boise, ID": [], "Meridian, ID": []}),
+        sleep=lambda s: None,
+    )
+    result = source.fetch(["Boise, ID", "Meridian, ID"], None)
+    assert list(result) == [] and result.incomplete == []
+
+
+def test_malformed_record_marks_incomplete(records, monkeypatch):
+    import realtor.sources.homeharvest as hh
+
+    real = hh.to_listing
+
+    def flaky(row):
+        if row["property_id"] == records[1]["property_id"]:
+            raise ValueError("cannot convert")
+        return real(row)
+
+    monkeypatch.setattr(hh, "to_listing", flaky)
+    source = HomeHarvestSource(
+        0, scrape=fake_scrape(records[:3]), sleep=lambda s: None
+    )
+    result = source.fetch(["Boise, ID"], None)
+    assert len(result) == 2
+    assert result.incomplete == ["Boise, ID: 1 record(s) skipped"]
+
+
+def test_record_without_id_marks_incomplete(records):
+    rows = [records[0], dict(records[1], property_id=None)]
+    source = HomeHarvestSource(0, scrape=fake_scrape(rows), sleep=lambda s: None)
+    result = source.fetch(["Boise, ID"], None)
+    assert len(result) == 1
+    assert result.incomplete == ["Boise, ID: 1 record(s) skipped"]
+
+
+def test_clean_fetch_is_complete(records):
+    source = HomeHarvestSource(
+        0, scrape=fake_scrape(records[:5]), sleep=lambda s: None
+    )
+    assert source.fetch(["Boise, ID"], None).incomplete == []

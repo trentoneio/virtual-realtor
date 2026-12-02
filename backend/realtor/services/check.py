@@ -227,8 +227,8 @@ def _mark_off_market(
 
     A row is off market once OFF_MARKET_MISSES full sweeps in a row did
     not return it, so one flaky sweep cannot hide a home. A partial
-    sweep (a location hit the source's result cap) may have missed
-    homes that are still for sale, so its misses do not count.
+    sweep (see FetchResult.incomplete) may have missed homes that are
+    still for sale, so its misses do not count.
     """
     for listing_id, sl in rows.items():
         if listing_id in seen:
@@ -368,13 +368,13 @@ def _apply_check(
             if _locations_unchanged(session, search_id, criteria.locations):
                 search.rebaseline_pending = False
         else:
-            partial = bool(listings.truncated)
+            partial = bool(listings.incomplete)
             if partial:
                 logger.warning(
-                    "sweep of search %d is partial (result cap reached for "
-                    "%s): no home is marked off market",
+                    "sweep of search %d is partial (%s): no home is "
+                    "marked off market",
                     search_id,
-                    ", ".join(listings.truncated),
+                    "; ".join(listings.incomplete),
                 )
             _mark_off_market(rows_by_listing, seen, now, partial)
 

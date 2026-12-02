@@ -80,7 +80,7 @@ def make_search(session, **kwargs) -> Search:
 class FakeSource:
     def __init__(self, listings: list[Listing] | None = None):
         self.listings = listings or []
-        self.truncated: list[str] = []
+        self.incomplete: list[str] = []
         self.error: Exception | None = None
         self.calls: list[tuple[list[str], int | None]] = []
 
@@ -88,7 +88,7 @@ class FakeSource:
         self.calls.append((locations, updated_in_past_hours))
         if self.error is not None:
             raise self.error
-        return FetchResult(self.listings, self.truncated)
+        return FetchResult(self.listings, self.incomplete)
 
 
 class FakeRouter:
@@ -323,13 +323,13 @@ def test_quick_check_sighting_resets_misses(db_session):
     assert (b.off_market, b.missed_sweeps) == (False, 1)
 
 
-def test_truncated_sweep_marks_nothing_off_market(db_session, caplog):
+def test_incomplete_sweep_marks_nothing_off_market(db_session, caplog):
     search = make_search(db_session)
     source = FakeSource([make_listing("a"), make_listing("b")])
     check(db_session, search, "sweep", source, FakeRouter())
 
     source.listings = [make_listing("a", price=390_000), make_listing("c")]
-    source.truncated = ["Springfield, IL"]
+    source.incomplete = ["Springfield, IL: result cap reached"]
     later = T1 + timedelta(days=1)
     with caplog.at_level("WARNING"):
         check(db_session, search, "sweep", source, FakeRouter(), now=T1)

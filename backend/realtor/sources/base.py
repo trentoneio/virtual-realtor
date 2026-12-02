@@ -15,16 +15,18 @@ class SourceError(Exception):
 class FetchResult(list[Listing]):
     """Listings from one fetch.
 
-    `truncated` names the locations whose results reached the source's
-    result cap: homes there may be missing, so a sweep must not treat
-    an absent home as off market.
+    `incomplete` says why homes may be missing (one entry per problem,
+    e.g. "Boise, ID: result cap reached"): a location near the result
+    cap, a location with no results while others had some, or skipped
+    records. A sweep with any entry must not treat an absent home as
+    off market.
     """
 
     def __init__(
-        self, listings: Iterable[Listing] = (), truncated: Iterable[str] = ()
+        self, listings: Iterable[Listing] = (), incomplete: Iterable[str] = ()
     ):
         super().__init__(listings)
-        self.truncated: list[str] = list(truncated)
+        self.incomplete: list[str] = list(incomplete)
 
 
 class ListingSource(Protocol):
@@ -33,8 +35,7 @@ class ListingSource(Protocol):
     ) -> FetchResult:
         """Return every listing found, or raise.
 
-        Never partial except where the source's result cap was reached,
-        which `FetchResult.truncated` reports. Raises SourceBlocked or
-        SourceError.
+        Anything that may have left homes out is reported in
+        `FetchResult.incomplete`. Raises SourceBlocked or SourceError.
         """
         ...

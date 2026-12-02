@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 # HomeHarvest's maximum (and default) `limit` per search in 2.1.0.
 RESULT_CAP = 10_000
+# Results within this many of the cap are treated as capped: paging is
+# 200 per page, so the last page may stop short of the exact cap.
+CAP_MARGIN = 200
 
 _STYLE_MAP = {
     "SINGLE_FAMILY": HomeType.house,
@@ -125,26 +128,38 @@ class HomeHarvestSource:
         self, locations: list[str], updated_in_past_hours: int | None
     ) -> FetchResult:
         seen: dict[str, Listing] = {}
-        truncated: list[str] = []
+        incomplete: list[str] = []
+        empty: list[str] = []
         for i, location in enumerate(locations):
             if i > 0:
                 self._sleep(self._delay)
             rows = self._scrape_one(location, updated_in_past_hours)
-            if len(rows) >= self._cap:
-                logger.warning(
-                    "%s: %d results reached the source's cap; "
-                    "some homes may be missing",
-                    location,
-                    len(rows),
-                )
-                truncated.append(location)
-            for listing in self._listings(location, rows):
+            if not rows:
+                empty.append(location)
+            if len(rows) >= self._cap - CAP_MARGIN:
+                incomplete.append(f"{location}: result cap reached")
+            listings, skipped = self._listings(location, rows)
+            if skipped:
+                incomplete.append(f"{location}: {skipped} record(s) skipped")
+            for listing in listings:
                 if listing.source_id not in seen:
                     seen[listing.source_id] = listing
-        return FetchResult(seen.values(), truncated)
+        if seen:
+            # One location empty while others returned homes: likely a
+            # failed page rather than an area with nothing for sale.
+            incomplete += [f"{location}: no results" for location in empty]
+        for problem in incomplete:
+            logger.warning("%s; some homes may be missing", problem)
+        return FetchResult(seen.values(), incomplete)
 
-    def _listings(self, location: str, rows: list[dict]) -> list[Listing]:
-        """Map rows; skip a malformed one, but fail if every row is bad."""
+    def _listings(
+        self, location: str, rows: list[dict]
+    ) -> tuple[list[Listing], int]:
+        """Map rows, returning the listings and how many were skipped.
+
+        A malformed row or one without an id is skipped, but every row
+        being malformed is an error.
+        """
         listings: list[Listing] = []
         bad = 0
         for row in rows:
@@ -160,7 +175,7 @@ class HomeHarvestSource:
                 listings.append(listing)
         if rows and bad == len(rows):
             raise SourceError(f"{location}: every listing record was malformed")
-        return listings
+        return listings, len(rows) - len(listings)
 
     def _scrape_one(self, location: str, hours: int | None) -> list[dict]:
         # Sequential pages: with a recency window HomeHarvest sorts by

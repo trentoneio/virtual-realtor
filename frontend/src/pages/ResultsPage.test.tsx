@@ -131,6 +131,24 @@ describe("ResultsPage", () => {
     );
   });
 
+  it("shows per-tab empty states when switching tabs", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: /Shortlist/ }));
+    expect(await screen.findByText("Your shortlist is empty")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Ruled out/ }));
+    expect(await screen.findByText("Nothing ruled out")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /^New/ }));
+    expect(await screen.findByText("1 Main St")).toBeInTheDocument();
+  });
+
+  it("shows the new-tab empty state", async () => {
+    master = [listing(2, "seen")];
+    renderPage();
+    expect(
+      await screen.findByText("No new homes since your last visit"),
+    ).toBeInTheDocument();
+  });
+
   it("refetches listings when a running check finishes", async () => {
     search.check_running = true;
     vi.useFakeTimers({ shouldAdvanceTime: true });

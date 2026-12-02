@@ -55,6 +55,18 @@ describe("ListingCard", () => {
     expect(screen.getByText("PRICE ↓ $15,000 since you ruled it out")).toBeInTheDocument();
   });
 
+  it("shows the price drop and off market tags", () => {
+    const l = make({
+      tags: [
+        { kind: "price_drop", amount: 15000 },
+        { kind: "off_market", amount: null },
+      ],
+    });
+    render(<ListingCard listing={l} selected={false} onSelect={noop} onStatus={noop} />);
+    expect(screen.getByText("PRICE ↓ $15,000")).toBeInTheDocument();
+    expect(screen.getByText("OFF MARKET")).toBeInTheDocument();
+  });
+
   it("rules out via the action button", () => {
     const onStatus = vi.fn();
     render(<ListingCard listing={make()} selected onSelect={noop} onStatus={onStatus} />);

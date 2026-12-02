@@ -128,6 +128,7 @@ class HomeHarvestSource:
         self, locations: list[str], updated_in_past_hours: int | None
     ) -> FetchResult:
         seen: dict[str, Listing] = {}
+        location_of: dict[str, str] = {}
         incomplete: list[str] = []
         empty: list[str] = []
         for i, location in enumerate(locations):
@@ -144,13 +145,14 @@ class HomeHarvestSource:
             for listing in listings:
                 if listing.source_id not in seen:
                     seen[listing.source_id] = listing
+                    location_of[listing.source_id] = location
         if seen:
             # One location empty while others returned homes: likely a
             # failed page rather than an area with nothing for sale.
             incomplete += [f"{location}: no results" for location in empty]
         for problem in incomplete:
             logger.warning("%s; some homes may be missing", problem)
-        return FetchResult(seen.values(), incomplete)
+        return FetchResult(seen.values(), incomplete, location_of)
 
     def _listings(
         self, location: str, rows: list[dict]

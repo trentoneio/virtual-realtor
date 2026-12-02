@@ -208,6 +208,9 @@ class SearchListing(Base):
     missed_sweeps: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0"
     )
+    # Search location that last returned the home (first in the search's
+    # order when several did); None for rows from before it was kept.
+    location: Mapped[str | None] = mapped_column(String)
     passed: Mapped[bool] = mapped_column(Boolean, default=False)
     score: Mapped[float | None] = mapped_column(Float)
     breakdown: Mapped[list[Any]] = mapped_column(JSONB, default=list)

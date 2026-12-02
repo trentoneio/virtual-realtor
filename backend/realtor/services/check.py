@@ -362,6 +362,9 @@ def _apply_check(
                 favorite_drops += 1
         if listing.price is not None:  # keep the last known price
             sl.last_price = listing.price
+        location = listings.location_of.get(listing.source_id)
+        if location is not None:
+            sl.location = location
         # Seen by a check, quick or sweep: on the market again.
         sl.missed_sweeps = 0
         sl.off_market = False

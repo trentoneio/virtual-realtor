@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Protocol
 
 from realtor.domain.listing import Listing
@@ -23,10 +23,15 @@ class FetchResult(list[Listing]):
     """
 
     def __init__(
-        self, listings: Iterable[Listing] = (), incomplete: Iterable[str] = ()
+        self,
+        listings: Iterable[Listing] = (),
+        incomplete: Iterable[str] = (),
+        location_of: Mapping[str, str] | None = None,
     ):
         super().__init__(listings)
         self.incomplete: list[str] = list(incomplete)
+        # source_id -> the first search location (in order) returning it.
+        self.location_of: dict[str, str] = dict(location_of or {})
 
 
 class ListingSource(Protocol):

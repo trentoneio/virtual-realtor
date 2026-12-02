@@ -348,3 +348,20 @@ def test_clean_fetch_is_complete(records):
         0, scrape=fake_scrape(records[:5]), sleep=lambda s: None
     )
     assert source.fetch(["Boise, ID"], None).incomplete == []
+
+
+def test_records_the_first_location_returning_each_home(records):
+    source = HomeHarvestSource(
+        0,
+        scrape=by_location(
+            {"Boise, ID": records[1:3], "Meridian, ID": records[0:2]}
+        ),
+        sleep=lambda s: None,
+    )
+    result = source.fetch(["Boise, ID", "Meridian, ID"], None)
+    ids = [r["property_id"] for r in records[:3]]
+    assert result.location_of == {
+        ids[0]: "Meridian, ID",
+        ids[1]: "Boise, ID",  # both returned it: the first in order wins
+        ids[2]: "Boise, ID",
+    }

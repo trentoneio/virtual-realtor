@@ -81,6 +81,8 @@ class FakeSource:
     def __init__(self, listings: list[Listing] | None = None):
         self.listings = listings or []
         self.incomplete: list[str] = []
+        # source_id -> location; default: the first location fetched.
+        self.location_of: dict[str, str] = {}
         self.error: Exception | None = None
         self.calls: list[tuple[list[str], int | None]] = []
 
@@ -88,7 +90,11 @@ class FakeSource:
         self.calls.append((locations, updated_in_past_hours))
         if self.error is not None:
             raise self.error
-        return FetchResult(self.listings, self.incomplete)
+        location_of = {
+            listing.source_id: self.location_of.get(listing.source_id, locations[0])
+            for listing in self.listings
+        }
+        return FetchResult(self.listings, self.incomplete, location_of)
 
 
 class FakeRouter:
@@ -997,3 +1003,14 @@ def test_rescore_restores_failed_commute_on_favorite(db_session):
     item = next(i for i in a.breakdown if i["key"] == f"commute:{COMMUTE}")
     assert item["mode"] == "dealbreaker" and item["failed"] is True
     assert a.passed is False
+
+
+def test_checks_record_the_location_that_returned_each_home(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    check(db_session, search, "sweep", source, FakeRouter())
+    assert row_for(db_session, search, "a").location == "Springfield, IL"
+
+    source.location_of = {"a": "Chatham, IL"}
+    check(db_session, search, "quick", source, FakeRouter(), now=T1)
+    assert row_for(db_session, search, "a").location == "Chatham, IL"

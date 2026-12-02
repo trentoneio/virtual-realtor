@@ -25,6 +25,13 @@ _NUMERIC_FIELDS = (
 )
 
 
+# Equal homes: the cheaper one gets a slight edge on top of the fit.
+FIT_SHARE = 0.98
+PRICE_EDGE_POINTS = 2.0
+PRICE_EDGE_SPAN = 0.20  # full edge at this fraction under the reference
+PRICE_EDGE_KEY = "price_edge"
+
+
 @dataclass
 class BreakdownItem:
     key: str
@@ -33,7 +40,7 @@ class BreakdownItem:
     sub_score: float | None
     weight: int
     ignored: bool
-    mode: str = Mode.preference.value
+    mode: str = Mode.preference.value  # or "bonus" for the price edge
     failed: bool = False  # known value violating a dealbreaker
 
 
@@ -148,6 +155,24 @@ def _checks(
         )
 
 
+def price_edge(listing: Listing, criteria: Criteria) -> float | None:
+    """Bonus points (0-2) for a price under the reference, or None.
+
+    The reference is `ideal` for a price preference and `still_ok` for a
+    price dealbreaker; the full edge applies at PRICE_EDGE_SPAN or more
+    under it. None when price is ignored or unknown.
+    """
+    c = criteria.price
+    price = _numeric_value("price", listing, None)
+    if price is None or c.mode == Mode.ignore or c.direction != Direction.lower:
+        return None
+    reference = c.ideal if c.mode == Mode.preference else c.still_ok
+    if reference is None or reference <= 0:
+        return None
+    share = (reference - price) / (PRICE_EDGE_SPAN * reference)
+    return PRICE_EDGE_POINTS * min(max(share, 0.0), 1.0)
+
+
 def passes_known_dealbreakers(
     listing: Listing, criteria: Criteria, payment: PaymentEstimate | None
 ) -> bool:
@@ -200,5 +225,23 @@ def score_listing(
             BreakdownItem(chk.key, chk.label, chk.value, chk.score, chk.importance, missing)
         )
 
-    score = round(100 * weighted / total_weight, 1) if total_weight else None
+    score = None
+    if total_weight:
+        # 98 * x / w rather than 0.98 * (100 * x / w): fewer float errors.
+        score = 100 * FIT_SHARE * weighted / total_weight
+        edge = price_edge(listing, criteria)
+        if edge is not None:
+            score += edge
+            breakdown.append(
+                BreakdownItem(
+                    PRICE_EDGE_KEY,
+                    "Price edge",
+                    round(edge, 1),
+                    None,
+                    0,
+                    False,
+                    mode="bonus",
+                )
+            )
+        score = round(score, 1)
     return ScoreResult(passed, score, breakdown, list(dict.fromkeys(notes)))

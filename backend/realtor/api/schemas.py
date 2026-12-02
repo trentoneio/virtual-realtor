@@ -69,7 +69,7 @@ class BreakdownOut(BaseModel):
     sub_score: float | None
     weight: int
     ignored: bool
-    mode: Literal["dealbreaker", "preference"]
+    mode: Literal["dealbreaker", "preference", "bonus"]
     failed: bool = False
 
     @model_validator(mode="before")

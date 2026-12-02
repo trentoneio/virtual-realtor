@@ -31,4 +31,17 @@ describe("ScoreBreakdown", () => {
     expect(getByText("Dealbreaker ✗ fails")).toBeInTheDocument();
     expect(getByText("⚠ couldn't verify")).toBeInTheDocument();
   });
+
+  it("shows the price edge as a bonus line, not a bar", () => {
+    const { container, getByText } = render(
+      <ScoreBreakdown
+        items={[
+          { key: "price_edge", label: "Price edge", value: 1.2, sub_score: null, weight: 0, ignored: false, mode: "bonus", failed: false },
+        ]}
+      />,
+    );
+    expect(getByText("+1.2 bonus for a lower price")).toBeInTheDocument();
+    expect(container.querySelector(".bar")).toBeNull();
+    expect(container.querySelector(".dots")).toBeNull();
+  });
 });

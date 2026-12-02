@@ -1,9 +1,9 @@
-import { scoreColor } from "../format";
+import { formatScore, scoreColor } from "../format";
 
 export default function ScoreBadge({ score }: { score: number | null }) {
   return (
     <span className={`score score-${scoreColor(score)}`}>
-      {score === null ? "—" : Math.round(score)}
+      {formatScore(score)}
     </span>
   );
 }

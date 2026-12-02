@@ -716,3 +716,44 @@ def test_failed_rescore_rolls_back(db_session, monkeypatch):
     db_session.expire_all()
 
     assert row_for(db_session, search, "a").passed is True
+
+
+def _sorted_ids(db_session, search) -> list[str]:
+    from realtor.api.routes_listings import _sort_key
+
+    rows = db_session.scalars(
+        select(SearchListing).where(SearchListing.search_id == search.id)
+    ).all()
+    return [sl.listing.source_id for sl in sorted(rows, key=_sort_key)]
+
+
+def test_cheaper_identical_home_scores_higher_and_sorts_first(db_session):
+    search = make_search(db_session)  # price dealbreaker: still OK 500k
+    source = FakeSource(
+        [make_listing("dear", price=440_000), make_listing("cheap", price=430_000)]
+    )
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    cheap = row_for(db_session, search, "cheap")
+    dear = row_for(db_session, search, "dear")
+    assert cheap.score > dear.score
+    assert _sorted_ids(db_session, search) == ["cheap", "dear"]
+
+
+def test_price_ignored_ties_and_sorts_cheaper_first(db_session):
+    search = Search(
+        name="Springfield",
+        criteria=make_criteria(price={"mode": "ignore"}),
+    )
+    db_session.add(search)
+    db_session.commit()
+    source = FakeSource(
+        [make_listing("dear", price=440_000), make_listing("cheap", price=430_000)]
+    )
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    cheap = row_for(db_session, search, "cheap")
+    dear = row_for(db_session, search, "dear")
+    assert cheap.score == dear.score
+    assert "price_edge" not in {item["key"] for item in cheap.breakdown}
+    assert _sorted_ids(db_session, search) == ["cheap", "dear"]

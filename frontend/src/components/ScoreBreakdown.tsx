@@ -16,6 +16,21 @@ function Dots({ weight }: { weight: number }) {
 }
 
 function Row({ item }: { item: BreakdownOut }) {
+  if (item.mode === "bonus") {
+    // The price edge: a few bonus points, not a weighted criterion.
+    const points = typeof item.value === "number" ? item.value : 0;
+    return (
+      <div className="bk-row bk-bonus">
+        <span>{item.label}</span>
+        <span className="bk-mid">
+          <span className="bk-text muted">
+            +{points.toFixed(1)} bonus for a lower price
+          </span>
+        </span>
+        <span className="bk-val" />
+      </div>
+    );
+  }
   let body;
   if (item.mode === "dealbreaker") {
     const text = item.ignored

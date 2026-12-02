@@ -75,7 +75,7 @@ def test_weighted_average():
         beds=pref(5, 4, importance=1, direction=Direction.higher),
     )
     r = score_listing(make_listing(beds=3), c, None, {})
-    assert r.passed and r.score == 83.3
+    assert r.passed and r.score == 81.7  # 0.98 * 83.3, no price edge
 
 
 def test_dealbreaker_known_fail_filters():
@@ -92,7 +92,7 @@ def test_missing_preference_ignored_with_note():
         lot_sqft=pref(5000, 2000, direction=Direction.higher),
     )
     r = score_listing(make_listing(lot_sqft=None), c, None, {})
-    assert r.score == 100.0
+    assert r.score == 98.0
     assert r.notes == ["⚠ Lot size not listed: ignored in this score"]
     item = next(i for i in r.breakdown if i.key == "lot_sqft")
     assert item.ignored and item.sub_score is None
@@ -129,7 +129,7 @@ def test_commute_unavailable_is_missing():
 def test_commute_scored_and_dealbreaker():
     c = make_criteria(commutes=[commute()])
     r = score_listing(make_listing(), c, None, {"Alex → office": 30})
-    assert r.score == 50.0
+    assert r.score == 49.0
     c = make_criteria(commutes=[commute(criterion=dealbreaker(40))])
     assert score_listing(make_listing(), c, None, {"Alex → office": 45}).passed is False
     r = score_listing(make_listing(), c, None, {"Alex → office": None})
@@ -149,7 +149,7 @@ def test_home_type_and_keyword():
     by_key = {i.key: i for i in r.breakdown}
     assert by_key["home_type"].sub_score == 0.0
     assert by_key["keyword:basement"].sub_score == 1.0
-    assert r.score == 50.0
+    assert r.score == 49.0
 
 
 def test_empty_accepted_home_type_skipped():
@@ -200,3 +200,72 @@ def test_keyword_dealbreaker_missing_description(desc):
     )
     r = score_listing(make_listing(description=desc), c, None, {})
     assert r.passed and "Couldn't verify" in r.notes[0]
+
+
+def _edge(result) -> float | None:
+    item = next((i for i in result.breakdown if i.key == "price_edge"), None)
+    return None if item is None else item.value
+
+
+def _beds_criteria(price):
+    return make_criteria(
+        price=price, beds=pref(4, 2, direction=Direction.higher)
+    )
+
+
+def test_cheaper_identical_home_scores_higher():
+    c = _beds_criteria(pref(400_000, 500_000))
+    cheap = score_listing(make_listing(price=360_000, beds=3), c, None, {})
+    dear = score_listing(make_listing(price=390_000, beds=3), c, None, {})
+    # Fit 75 (beds 0.5, price 1.0): 0.98 * 75 = 73.5 plus the edge.
+    assert cheap.score == 73.5 + 1.0  # 10% under ideal: half the edge
+    assert dear.score == 73.8  # 2.5% under ideal: 0.25 points
+    assert cheap.score > dear.score
+
+
+def test_price_edge_capped_at_two_points():
+    c = _beds_criteria(pref(400_000, 500_000))
+    r = score_listing(make_listing(price=200_000, beds=4), c, None, {})
+    assert r.score == 100.0
+    assert _edge(r) == 2.0
+
+
+def test_no_edge_at_or_above_reference():
+    c = _beds_criteria(pref(400_000, 500_000))
+    at = score_listing(make_listing(price=400_000, beds=4), c, None, {})
+    above = score_listing(make_listing(price=450_000, beds=4), c, None, {})
+    assert at.score == 98.0 and _edge(at) == 0.0
+    assert above.score == 73.5  # fit 75, no edge
+    assert _edge(above) == 0.0
+
+
+def test_dealbreaker_edge_uses_still_ok():
+    c = _beds_criteria(dealbreaker(500_000))
+    r = score_listing(make_listing(price=450_000, beds=4), c, None, {})
+    assert r.passed and _edge(r) == 1.0  # 10% under still_ok
+    assert r.score == 99.0
+
+
+def test_price_ignored_has_no_edge():
+    c = make_criteria(beds=pref(4, 2, direction=Direction.higher))
+    cheap = score_listing(make_listing(price=200_000), c, None, {})
+    dear = score_listing(make_listing(price=300_000), c, None, {})
+    assert cheap.score == dear.score == 49.0
+    assert _edge(cheap) is None
+
+
+def test_unknown_price_has_no_edge():
+    c = _beds_criteria(pref(400_000, 500_000))
+    r = score_listing(make_listing(price=None, beds=4), c, None, {})
+    assert r.score == 98.0 and _edge(r) is None
+
+
+def test_price_edge_breakdown_item():
+    c = _beds_criteria(pref(400_000, 500_000))
+    r = score_listing(make_listing(price=340_000, beds=4), c, None, {})
+    item = r.breakdown[-1]
+    assert (item.key, item.label, item.weight, item.mode) == (
+        "price_edge", "Price edge", 0, "bonus"
+    )
+    assert item.value == 1.5 and item.sub_score is None
+    assert item.ignored is False and item.failed is False

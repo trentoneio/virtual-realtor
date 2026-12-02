@@ -109,7 +109,7 @@ export interface BreakdownOut {
   sub_score: number | null;
   weight: number;
   ignored: boolean;
-  mode: "dealbreaker" | "preference";
+  mode: "dealbreaker" | "preference" | "bonus"; // bonus: the price edge
   failed: boolean;
 }
 

@@ -22,6 +22,16 @@ export function formatCommute(c: CommuteLike): string {
   return `~${Math.round(c.minutes)} min${c.padded ? "*" : ""}`;
 }
 
+/**
+ * Score as shown on cards: whole numbers stay whole, otherwise one decimal
+ * so the small price edge between otherwise equal homes stays visible.
+ */
+export function formatScore(score: number | null): string {
+  if (score === null) return "—";
+  const tenths = Math.round(score * 10) / 10;
+  return Number.isInteger(tenths) ? String(tenths) : tenths.toFixed(1);
+}
+
 export function scoreColor(score: number | null): ScoreColor {
   if (score === null) return "none";
   if (score >= 80) return "high";

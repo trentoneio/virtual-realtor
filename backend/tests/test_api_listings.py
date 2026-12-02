@@ -260,3 +260,27 @@ def test_unavailable_commute_serializes(client, db_session, search):
     resp = client.get(url(search))
     assert resp.status_code == 200
     assert resp.json()["listings"][0]["commutes"][0]["minutes"] is None
+
+
+def test_price_edge_item_serializes(client, db_session, search):
+    add(
+        db_session,
+        search,
+        1,
+        score=99.0,
+        breakdown=[
+            {
+                "key": "price_edge",
+                "label": "Price edge",
+                "value": 1.2,
+                "sub_score": None,
+                "weight": 0,
+                "ignored": False,
+                "mode": "bonus",
+                "failed": False,
+            }
+        ],
+    )
+    [h] = client.get(url(search)).json()["listings"]
+    assert h["breakdown"][0]["mode"] == "bonus"
+    assert h["breakdown"][0]["value"] == 1.2

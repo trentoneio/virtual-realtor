@@ -7,6 +7,10 @@ describe("ScoreBadge", () => {
     render(<ScoreBadge score={91} />);
     expect(screen.getByText("91")).toHaveClass("score-high");
   });
+  it("keeps one decimal when the score has one", () => {
+    render(<ScoreBadge score={73.5} />);
+    expect(screen.getByText("73.5")).toHaveClass("score-mid");
+  });
   it("renders a dash when unscored", () => {
     render(<ScoreBadge score={null} />);
     expect(screen.getByText("—")).toHaveClass("score-none");

@@ -113,7 +113,7 @@ export interface BreakdownOut {
 
 export interface CommuteOut {
   label: string;
-  // The API types this as a number, but the UI treats null as "unavailable".
+  // null when the routing service had no time; the UI shows "unavailable".
   minutes: number | null;
   estimated: boolean;
   padded: boolean;

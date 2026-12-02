@@ -7,7 +7,9 @@ function lastChecked(s: SearchOut): string {
     (t): t is string => t !== null,
   );
   if (times.length === 0) return "Not checked yet";
-  const latest = times.reduce((a, b) => (a > b ? a : b));
+  const latest = times.reduce((a, b) =>
+    new Date(a).getTime() >= new Date(b).getTime() ? a : b,
+  );
   return `Last checked ${new Date(latest).toLocaleString()}`;
 }
 
@@ -56,6 +58,7 @@ export default function SearchesPage() {
               <button
                 type="button"
                 className="btn btn-danger"
+                disabled={remove.isPending}
                 onClick={() => onDelete(s)}
               >
                 Delete

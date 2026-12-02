@@ -21,12 +21,12 @@ It runs on a Raspberry Pi (or any Docker host) on your home network. Everything 
 
 Four services, run by Docker Compose:
 
-| Service  | What it is |
+| Service (container) | What it is |
 |----------|------------|
-| `db`     | PostgreSQL 17. Data is stored under `./data/postgres`. |
-| `api`    | FastAPI JSON API: searches and criteria, listings with scores, statuses, "Check now". It never scrapes or routes itself. Runs database migrations on start. |
-| `worker` | Same image as `api` with a different entrypoint. Runs the scheduler and the check pipeline: fetch listings, filter, compute commutes, score, update statuses, notify. Picks up jobs from a table in Postgres. |
-| `web`    | React app built to static files and served by nginx, which also proxies `/api` to the API. This is the only published port (default 8095). |
+| `db` (`realtor-db`) | PostgreSQL 17. Data is stored under `./data/postgres`. |
+| `api` (`realtor-api`) | FastAPI JSON API: login, searches and criteria, listings with scores, statuses, "Check now". It never scrapes or routes itself. Runs database migrations on start. The login file lives in the `auth` Docker volume. |
+| `worker` (`realtor-worker`) | Same image as `api` with a different entrypoint. Runs the scheduler and the check pipeline: fetch listings, filter, compute commutes, score, update statuses, notify. Picks up jobs from a table in Postgres. |
+| `web` (`realtor-web`) | React app built to static files and served by unprivileged nginx on port 8080, which also proxies `/api` to the API. This is the only published port (default 8095 on the host). It is also the only service on the `realtor-proxy` network, for a Cloudflare tunnel. |
 
 Listings come from [HomeHarvest](https://github.com/Bunsly/HomeHarvest) (which reads Realtor.com). Routing and address lookup use the hosted [OpenRouteService](https://openrouteservice.org) (ORS) free tier. The listing source, routing provider and notifier are separate interfaces so they can be swapped later.
 
@@ -69,7 +69,72 @@ You need Docker with the Compose plugin. All images support arm64, so a Raspberr
 
 9. **Open `http://<pi-ip>:8095`** from any device on your network, create a search, and the first full check starts automatically.
 
-The app has no login, so keep it on your home network and do not expose the port to the internet.
+Login is off by default. That is fine on a trusted home network; turn it on (see [Login](#login)) before you connect a domain, and never forward port 8095 on your router.
+
+## Login
+
+One shared login for the household. It is switched on in `.env`, not in the app, so a stranger can never turn it on and claim the account.
+
+1. Set `AUTH_ENABLED=true` in `.env` and run `docker compose up -d`.
+2. Find the one-time setup code in the api log:
+
+   ```sh
+   docker logs realtor-api 2>&1 | grep "setup code"
+   ```
+
+   It looks like `Virtual Realtor setup code: K7QM-4XPA`. A new code is printed each time the api starts while no login exists, so only someone with access to the Pi can create the account.
+3. Open the app. It shows **Create your login**: pick a username, a password of at least 12 characters, and enter the setup code. You are signed in straight away. Share the username and password with the rest of the household.
+
+Sign-ins last 30 days per browser; **Sign out** is in the header. After 5 wrong passwords (or setup codes) from one address, each further try has to wait a little longer, and after 10 that address is locked out for 15 minutes.
+
+Only an argon2id hash of the password is stored, in `/data/auth/user.json` inside the `auth` volume. There is no password change in the app. **Forgot the password, or want to change it?** Delete the login file and restart the api; everyone is signed out, and a new setup code is printed:
+
+```sh
+docker exec realtor-api rm /data/auth/user.json
+docker restart realtor-api
+docker logs realtor-api 2>&1 | grep "setup code"
+```
+
+With `AUTH_ENABLED=false` the app is open to anyone who can reach it, exactly as before.
+
+## Connect your domain
+
+To reach the app from outside your home without opening router ports, run a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) (`cloudflared`) in its own Compose project and attach it to the `realtor-proxy` network that this project creates.
+
+1. Turn the [login](#login) on and create the account first.
+2. In `.env`, set `APP_BASE_URL` to your address, for example `https://homes.example.com`, so links in notifications use it. Run `docker compose up -d`.
+3. In the Cloudflare dashboard, create a tunnel and copy its token. Add a public hostname (for example `homes.example.com`) with service `http://realtor-web:8080`.
+4. Run `cloudflared` from its own folder, with a `compose.yaml` like this:
+
+   ```yaml
+   services:
+     cloudflared:
+       image: cloudflare/cloudflared:latest
+       restart: unless-stopped
+       command: tunnel --no-autoupdate run
+       environment:
+         TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+       networks:
+         - realtor-proxy
+
+   networks:
+     realtor-proxy:
+       external: true
+   ```
+
+   Start Virtual Realtor first (it creates the network), then `docker compose up -d` in the cloudflared folder.
+
+Only `realtor-web` is on that network, so the tunnel cannot reach the database, the api or the worker directly. The app reads Cloudflare's `CF-Connecting-IP` header to apply the sign-in limits to each visitor, and marks the session cookie `Secure` because the visit arrived over HTTPS. Port 8095 keeps working on your home network.
+
+### Optional: Cloudflare Access in front
+
+For a second lock before anyone even sees the sign-in page, add a free [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/) application for the same hostname (Zero Trust → Access → Applications → Self-hosted):
+
+- **Policy:** Allow, with *Emails* set to the household's addresses (an allow-list).
+- **Login methods:** *One-time PIN* (Cloudflare emails a code) needs no setup; *Google* works too if you add it as an identity provider.
+- **Session duration:** up to 1 month, so you are not asked often.
+
+The household members only need their email inbox (or Google account); nobody needs access to your Cloudflare account.
 
 ### Configuration reference
 
@@ -79,7 +144,8 @@ All settings live in `.env`.
 |----------|---------|---------|
 | `POSTGRES_PASSWORD` | `realtor` | Database password. Change it before the first start. Letters and digits only (it is embedded in `DATABASE_URL`); fixed once `./data/postgres` exists. |
 | `PORT` | `8095` | Port the web UI is published on. |
-| `APP_BASE_URL` | `http://localhost:8095` | Base URL used for links in notifications. |
+| `APP_BASE_URL` | `http://localhost:8095` | Base URL used for links in notifications. Set it to your domain when using a tunnel. |
+| `AUTH_ENABLED` | `false` | Require the household login. Turn on before connecting a domain. See [Login](#login). |
 | `ORS_API_KEY` | empty | OpenRouteService key for geocoding and commute times. |
 | `ORS_BASE_URL` | `https://api.openrouteservice.org` | ORS endpoint (change only for a self-hosted ORS). |
 | `NTFY_SERVER` | `https://ntfy.sh` | ntfy server for push notifications. |
@@ -97,7 +163,27 @@ git pull
 docker compose up -d --build
 ```
 
-Migrations run automatically. Your data is in `./data/`; back that directory up to keep your searches and statuses.
+Migrations run automatically. Your data is in `./data/`; back that directory up to keep your searches and statuses. The login file is in the `auth` Docker volume; you don't need to back it up (if it is lost, create the login again).
+
+Upgrading from a version before the login and hardening changes: the containers are now named `realtor-*`, and `web` listens on 8080 inside the container (the host port is still `PORT`). Run `docker compose up -d --build` as usual.
+
+## Security
+
+What the defaults protect against:
+
+- **Strangers on the internet** (with `AUTH_ENABLED=true`): every `/api` call needs a session. Passwords are stored only as argon2id hashes, guessing is slowed per visitor and locked out after 10 failures, and nginx rate-limits the sign-in and setup endpoints. The account can only be created with a setup code from the Pi's logs.
+- **Cross-site tricks:** the session cookie is `HttpOnly` and `SameSite=Lax` (and `Secure` over HTTPS), and state-changing requests must be JSON or carry an `X-Requested-With` header, which other sites cannot send. A strict Content-Security-Policy, `frame-ancestors 'none'`, `nosniff` and `no-referrer` headers are set.
+- **Breaking out to the Pi:** every container runs as a non-root user (the database switches to `postgres` after start-up), drops all Linux capabilities (the database keeps only the few its entrypoint needs to set up its data folder), cannot gain new privileges, and the api, worker and web have read-only filesystems. No container gets the Docker socket or privileged mode. The database and api are not published; only the web port is, and only `realtor-web` is on the tunnel's network.
+- **Resource abuse:** request bodies are capped at 64 KB, upstream timeouts are set, and containers have process-count and memory limits.
+
+What they don't protect against:
+
+- **A weak or shared-too-widely password.** The 12-character minimum helps; a long passphrase is better. Adding Cloudflare Access (above) is a strong second layer.
+- **Devices on your home network.** Port 8095 is plain HTTP and open to the LAN. With login off, anyone on the network has full access. A LAN device can also fake the `CF-Connecting-IP` header to dodge the per-visitor lockout (nginx's rate limit still applies to it).
+- **One visitor slowing down sign-in for others behind the tunnel.** nginx's rate limit counts all tunnel traffic together, so a flood of attempts can make sign-in answer "try again" for a minute.
+- **A compromised dependency or base image.** Dependencies are pinned and were audited (`pip-audit`, `npm audit`) when this was written, but new problems appear; update with `git pull` and rebuild now and then.
+- **Someone with access to the Pi** (or your Cloudflare account). They can read the database and the logs, and reset the login.
+- **Memory limits on Raspberry Pi OS:** the kernel ships with the memory cgroup off, so Docker ignores `mem_limit` (it warns "Your kernel does not support memory limit capabilities"). To enforce the limits, add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` and reboot.
 
 ## How scoring works
 

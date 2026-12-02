@@ -157,19 +157,23 @@ def _checks(
 
 
 def price_edge(listing: Listing, criteria: Criteria) -> float | None:
-    """Bonus points (0-2) for a price under the reference, or None.
+    """Bonus points (0-2) for a price under the reference.
 
     The reference is `ideal` for a price preference and `still_ok` for a
     price dealbreaker; the full edge applies at PRICE_EDGE_SPAN or more
-    under it. None when price is ignored or unknown.
+    under it. None when the search's price criterion allows no edge
+    (price ignored); 0 when the listing's price is unknown, so such a
+    home is scaled like the others but never outranks a priced one.
     """
     c = criteria.price
-    price = _numeric_value("price", listing, None)
-    if price is None or c.mode == Mode.ignore or c.direction != Direction.lower:
+    if c.mode == Mode.ignore or c.direction != Direction.lower:
         return None
     reference = c.ideal if c.mode == Mode.preference else c.still_ok
     if reference is None or reference <= 0:
         return None
+    price = _numeric_value("price", listing, None)
+    if price is None:
+        return 0.0
     share = (reference - price) / (PRICE_EDGE_SPAN * reference)
     return PRICE_EDGE_POINTS * min(max(share, 0.0), 1.0)
 
@@ -230,7 +234,7 @@ def score_listing(
     if total_weight:
         edge = price_edge(listing, criteria)
         if edge is None:
-            # No edge can apply (price ignored or unknown): fit alone.
+            # No edge can apply (price ignored): fit alone.
             score = 100 * weighted / total_weight
         else:
             # 98 * x / w rather than 0.98 * (100 * x / w): fewer float

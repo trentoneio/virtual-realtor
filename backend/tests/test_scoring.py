@@ -257,7 +257,11 @@ def test_price_ignored_has_no_edge():
 def test_unknown_price_has_no_edge():
     c = _beds_criteria(pref(400_000, 500_000))
     r = score_listing(make_listing(price=None, beds=4), c, None, {})
-    assert r.score == 100.0 and _edge(r) is None
+    # Scaled like any home under a price criterion, with no edge, so an
+    # unpriced home cannot outrank an equally good priced one.
+    assert r.score == 98.0 and _edge(r) is None
+    priced = score_listing(make_listing(price=400_000, beds=4), c, None, {})
+    assert priced.score == r.score
 
 
 def test_price_edge_breakdown_item():

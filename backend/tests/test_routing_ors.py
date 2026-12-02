@@ -1,0 +1,129 @@
+import json
+
+import httpx
+import pytest
+import respx
+
+from realtor.domain.criteria import TravelMode
+from realtor.routing.base import GeoPoint, RoutingError
+from realtor.routing.ors import OrsProvider
+
+BASE = "https://ors.test"
+
+
+@pytest.fixture
+def provider():
+    p = OrsProvider(api_key="k", base_url=BASE)
+    yield p
+    p.close()
+
+
+@respx.mock
+def test_geocode_parses_lon_lat_order(provider):
+    respx.get(f"{BASE}/geocode/search").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "features": [
+                    {
+                        "geometry": {"coordinates": [-122.4, 37.7]},
+                        "properties": {"label": "SF, CA"},
+                    }
+                ]
+            },
+        )
+    )
+    assert provider.geocode("1 Main St") == GeoPoint(37.7, -122.4, "SF, CA")
+
+
+@respx.mock
+def test_geocode_no_match_returns_none(provider):
+    respx.get(f"{BASE}/geocode/search").mock(
+        return_value=httpx.Response(200, json={"features": []})
+    )
+    assert provider.geocode("nowhere") is None
+
+
+@respx.mock
+def test_geocode_http_error_raises(provider):
+    respx.get(f"{BASE}/geocode/search").mock(return_value=httpx.Response(500))
+    with pytest.raises(RoutingError):
+        provider.geocode("x")
+
+
+@respx.mock
+def test_durations_converts_seconds_and_nulls(provider):
+    route = respx.post(f"{BASE}/v2/matrix/driving-car").mock(
+        return_value=httpx.Response(200, json={"durations": [[600.0], [None]]})
+    )
+    out = provider.durations(
+        [GeoPoint(1, 2), GeoPoint(3, 4)], GeoPoint(5, 6), TravelMode.drive
+    )
+    assert out == [10.0, None]
+    req = route.calls[0].request
+    assert req.headers["Authorization"] == "k"
+    body = json.loads(req.content)
+    assert body["locations"] == [[2, 1], [4, 3], [6, 5]]
+    assert body["sources"] == [0, 1]
+    assert body["destinations"] == [2]
+    assert body["metrics"] == ["duration"]
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "mode,profile",
+    [
+        (TravelMode.drive, "driving-car"),
+        (TravelMode.cycle, "cycling-regular"),
+        (TravelMode.walk, "foot-walking"),
+    ],
+)
+def test_profile_per_mode(provider, mode, profile):
+    route = respx.post(f"{BASE}/v2/matrix/{profile}").mock(
+        return_value=httpx.Response(200, json={"durations": [[60.0]]})
+    )
+    assert provider.durations([GeoPoint(1, 2)], GeoPoint(3, 4), mode) == [1.0]
+    assert route.called
+
+
+@respx.mock
+def test_chunks_origins(provider):
+    def handler(request):
+        n = len(json.loads(request.content)["sources"])
+        return httpx.Response(200, json={"durations": [[60.0]] * n})
+
+    route = respx.post(f"{BASE}/v2/matrix/driving-car").mock(side_effect=handler)
+    origins = [GeoPoint(i, i) for i in range(120)]
+    out = provider.durations(origins, GeoPoint(0, 0), TravelMode.drive)
+    assert route.call_count == 3
+    assert out == [1.0] * 120
+
+
+def test_empty_origins_makes_no_request(provider):
+    with respx.mock:
+        assert provider.durations([], GeoPoint(0, 0), TravelMode.drive) == []
+
+
+@respx.mock
+def test_quota_raises_routing_error(provider):
+    respx.post(f"{BASE}/v2/matrix/driving-car").mock(return_value=httpx.Response(429))
+    with pytest.raises(RoutingError):
+        provider.durations([GeoPoint(1, 2)], GeoPoint(3, 4), TravelMode.drive)
+
+
+@respx.mock
+def test_transport_error_raises_routing_error(provider):
+    respx.post(f"{BASE}/v2/matrix/driving-car").mock(
+        side_effect=httpx.ConnectTimeout("t")
+    )
+    with pytest.raises(RoutingError):
+        provider.durations([GeoPoint(1, 2)], GeoPoint(3, 4), TravelMode.drive)
+
+
+@respx.mock
+def test_malformed_body_raises_routing_error(provider):
+    respx.post(f"{BASE}/v2/matrix/driving-car").mock(
+        return_value=httpx.Response(200, json={"nope": 1})
+    )
+    with pytest.raises(RoutingError):
+        provider.durations([GeoPoint(1, 2)], GeoPoint(3, 4), TravelMode.drive)

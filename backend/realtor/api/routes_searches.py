@@ -27,6 +27,9 @@ ADDRESS_NOT_FOUND = (
     "Couldn't find that address — try adding the city and state."
 )
 DUPLICATE = "A search with that name already exists."
+CHECK_RUNNING = (
+    "A check is running for this search. Try again when it finishes."
+)
 NO_ORS_KEY = (
     "Commute lookup needs an OpenRouteService key — add ORS_API_KEY to .env."
 )
@@ -134,6 +137,10 @@ def update_search(
     old_criteria = Criteria.model_validate(search.criteria).model_dump(mode="json")
     changed = new_criteria != old_criteria
     moved = new_criteria["locations"] != old_criteria["locations"]
+    if moved and search.id in _busy_search_ids(session, [search.id]):
+        # A check fetched for the old area could otherwise be applied
+        # against the new one and call homes off market.
+        raise HTTPException(409, CHECK_RUNNING)
     for field, value in body.model_dump(exclude={"criteria"}).items():
         setattr(search, field, value)
     search.criteria = new_criteria

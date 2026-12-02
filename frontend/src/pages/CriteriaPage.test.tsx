@@ -198,3 +198,73 @@ describe("CriteriaPage edit mode", () => {
     expect(sent).toEqual({ ...expected, name: "New name" });
   });
 });
+
+describe("CriteriaPage while a check runs", () => {
+  const BUSY =
+    "A check is running for this search. Try again when it finishes.";
+
+  function existing(check_running: boolean): SearchOut {
+    return {
+      ...defaultSearch(),
+      id: 5,
+      name: "Home",
+      criteria: { ...defaultSearch().criteria, locations: ["Boise, ID"] },
+      last_quick_at: null,
+      last_sweep_at: "2026-12-01T00:00:00Z",
+      next_check_at: "2026-12-01T04:00:00Z",
+      last_error: null,
+      check_running,
+    };
+  }
+
+  function renderEdit(search: SearchOut, putStatus = 200, putBody: unknown = search) {
+    const fn = vi.fn((_url: string, init?: RequestInit) => {
+      const put = init?.method === "PUT";
+      return Promise.resolve(
+        new Response(JSON.stringify(put ? putBody : search), {
+          status: put ? putStatus : 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fn);
+    const qc = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/searches/5/edit"]}>
+          <Routes>
+            <Route path="/searches/:id/edit" element={<CriteriaPage />} />
+            <Route path="/searches/:id" element={<p>Results page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return fn;
+  }
+
+  it("disables Save with a hint when locations change during a check", async () => {
+    renderEdit(existing(true));
+    const loc = await screen.findByLabelText("Location 1");
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeEnabled(); // other edits stay allowed
+    fireEvent.change(loc, { target: { value: "Meridian, ID" } });
+    expect(save).toBeDisabled();
+    expect(
+      screen.getByText(
+        "A check is running — change the locations when it finishes.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the API's busy message in the search area", async () => {
+    renderEdit(existing(false), 409, { detail: BUSY });
+    const loc = await screen.findByLabelText("Location 1");
+    fireEvent.change(loc, { target: { value: "Meridian, ID" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const msg = await screen.findByText(BUSY);
+    expect(msg).toHaveClass("field-error");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});

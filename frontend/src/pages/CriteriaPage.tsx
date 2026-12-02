@@ -31,6 +31,15 @@ const HOME: [NumericKey, string, string | undefined][] = [
   ["max_hoa", "HOA", "$ per month"],
 ];
 
+// The API refuses location edits (409) while a check or rescore runs.
+const CHECK_BUSY_PREFIX = "A check is running";
+const LOCATIONS_BUSY_HINT =
+  "A check is running — change the locations when it finishes.";
+
+function sameList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="card">
@@ -40,7 +49,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function SearchForm({ initial, id }: { initial: SearchIn; id?: number }) {
+function SearchForm({
+  initial,
+  id,
+  checkRunning = false,
+}: {
+  initial: SearchIn;
+  id?: number;
+  checkRunning?: boolean;
+}) {
   const navigate = useNavigate();
   const create = useCreateSearch();
   const update = useUpdateSearch(id ?? 0);
@@ -54,14 +71,31 @@ function SearchForm({ initial, id }: { initial: SearchIn; id?: number }) {
   const setTop = (p: Partial<SearchIn>) => setForm((f) => ({ ...f, ...p }));
 
   const fieldErrors = error instanceof ApiError ? error.fieldErrors : [];
+  const busyError =
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.message.startsWith(CHECK_BUSY_PREFIX)
+      ? error.message
+      : null;
   const unmatched = unmatchedErrors(fieldErrors);
   const errFor = (path: string) => errorsFor(fieldErrors, path);
+  // The busy message is shown in the search area instead.
+  const showSummary =
+    error !== null &&
+    busyError === null &&
+    (unmatched.length > 0 || fieldErrors.length === 0);
 
   const locations = c.locations.map((l) => l.trim()).filter(Boolean);
+  const initialLocations = initial.criteria.locations
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const locationsBusy =
+    checkRunning && !sameList(locations, initialLocations);
   const blockers = [
     form.name.trim() === "" && "Give the search a name.",
     locations.length === 0 && "Add at least one location.",
     !commutesValid && "Find a match for every commute address.",
+    locationsBusy && LOCATIONS_BUSY_HINT,
   ].filter((b): b is string => b !== false);
   const busy = create.isPending || update.isPending;
 
@@ -109,7 +143,7 @@ function SearchForm({ initial, id }: { initial: SearchIn; id?: number }) {
       }}
     >
       <h1>{id === undefined ? "New search" : "Edit search"}</h1>
-      {error && (unmatched.length > 0 || fieldErrors.length === 0) && (
+      {error && showSummary && (
         <div className="card error" role="alert">
           {unmatched.length > 0 ? (
             <ul>
@@ -140,7 +174,7 @@ function SearchForm({ initial, id }: { initial: SearchIn; id?: number }) {
         <LocationsEditor
           value={c.locations}
           onChange={(locations) => setCriteria({ locations })}
-          error={errFor("criteria.locations")}
+          error={busyError ?? errFor("criteria.locations")}
         />
       </Section>
 
@@ -272,7 +306,13 @@ function EditLoader({ id }: { id: number }) {
       </div>
     );
   }
-  return <SearchForm initial={search.data} id={id} />;
+  return (
+    <SearchForm
+      initial={search.data}
+      id={id}
+      checkRunning={search.data.check_running}
+    />
+  );
 }
 
 export default function CriteriaPage() {

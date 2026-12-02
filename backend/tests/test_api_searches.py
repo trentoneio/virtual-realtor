@@ -107,6 +107,9 @@ def test_location_change_enqueues_rebaseline_sweep(client, db_session):
     client.put(f"/api/searches/{sid}", json=other)
     assert [j.kind for j in jobs(db_session, "sweep")] == ["sweep"]  # create only
     assert db_session.get(Search, sid).rebaseline_pending is False
+    for j in jobs(db_session):
+        j.status = "done"  # the rescore finished
+    db_session.commit()
 
     moved = {
         "name": "Austin",
@@ -119,6 +122,40 @@ def test_location_change_enqueues_rebaseline_sweep(client, db_session):
     assert "sweep" in queued
     db_session.expire_all()
     assert db_session.get(Search, sid).rebaseline_pending is True
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+@pytest.mark.parametrize("kind", ["sweep", "quick", "rescore"])
+def test_location_change_blocked_while_busy(client, db_session, status, kind):
+    sid = client.post("/api/searches", json=body()).json()["id"]
+    for j in jobs(db_session):
+        j.status = "done"
+    db_session.add(Job(search_id=sid, kind=kind, status=status))
+    db_session.get(Search, sid).last_sweep_at = utcnow()
+    db_session.commit()
+
+    moved = {"name": "Austin", "criteria": criteria(locations=["Round Rock, TX"])}
+    resp = client.put(f"/api/searches/{sid}", json=moved)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == (
+        "A check is running for this search. Try again when it finishes."
+    )
+    db_session.expire_all()
+    search = db_session.get(Search, sid)
+    assert search.criteria["locations"] == ["Austin, TX"]
+    assert search.rebaseline_pending is False
+
+
+def test_other_edits_allowed_while_busy(client, db_session):
+    sid = client.post("/api/searches", json=body()).json()["id"]  # sweep queued
+    changed = {
+        "name": "Austin 2",
+        "criteria": criteria(rush_hour_padding_percent=20),
+    }
+    resp = client.put(f"/api/searches/{sid}", json=changed)
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "Austin 2"
 
 
 def test_get_put_delete_unknown_search_404(client):

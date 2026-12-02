@@ -10,7 +10,7 @@ from realtor.domain.listing import HomeType, Listing
 from realtor.domain.schedule import quick_window_hours
 from realtor.domain.statuses import Status
 from realtor.routing.base import GeoPoint, RoutingError
-from realtor.services.check import commute_display, run_check
+from realtor.services.check import commute_display, rescore_search, run_check
 from realtor.sources.base import SourceBlocked, SourceError
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -407,3 +407,49 @@ def test_padding_applies_to_drive_only():
         "estimated": True,
         "padded": False,
     }
+
+
+def test_rescore_after_criteria_change(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b", price=300_000)])
+    router = FakeRouter()
+    check(db_session, search, "sweep", source, router)
+    assert row_for(db_session, search, "a").passed is True
+
+    search.criteria = make_criteria(price={"mode": "dealbreaker", "still_ok": 350_000})
+    db_session.commit()
+    rescore_search(db_session, search.id, router, T1)
+
+    assert len(source.calls) == 1
+    assert len(router.calls) == 1  # commutes reused from the cache
+    a = row_for(db_session, search, "a")
+    assert a.passed is False and a.score is None
+    assert row_for(db_session, search, "b").passed is True
+
+
+def test_rescore_computes_only_missing_commutes(db_session):
+    search = make_search(db_session)
+    check(db_session, search, "sweep", FakeSource([make_listing("a")]), FakeRouter())
+    criteria = make_criteria()
+    criteria["commutes"].append(
+        {
+            "label": "Sam → school",
+            "address": "2 School Rd",
+            "lat": 39.7,
+            "lon": -89.7,
+            "travel_mode": "cycle",
+        }
+    )
+    search.criteria = criteria
+    db_session.commit()
+    router = FakeRouter(minutes=30)
+
+    rescore_search(db_session, search.id, router, T1)
+
+    assert [(dest.label, len(origins)) for origins, dest, _ in router.calls] == [
+        ("Sam → school", 1)
+    ]
+    assert row_for(db_session, search, "a").commutes == [
+        {"label": COMMUTE, "minutes": 25.0, "estimated": True, "padded": True},
+        {"label": "Sam → school", "minutes": 30.0, "estimated": True, "padded": False},
+    ]

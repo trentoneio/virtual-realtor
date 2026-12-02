@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from realtor.db.models import CommuteCache, ListingRow, Search, SearchListing
 from realtor.domain.criteria import Commute, Criteria, TravelMode
@@ -48,8 +48,8 @@ def commute_display(
         return {"minutes": None, "estimated": True, "padded": False}
     padded = travel_mode == TravelMode.drive and padding_percent > 0
     minutes = raw_minutes * (1 + padding_percent / 100) if padded else raw_minutes
-    # Round half up to whole minutes.
-    return {"minutes": float(math.floor(minutes + 0.5)), "estimated": True, "padded": padded}
+    whole = float(math.floor(minutes + 0.5))  # round half up
+    return {"minutes": whole, "estimated": True, "padded": padded}
 
 
 def _dest_key(commute: Commute) -> _DestKey:
@@ -339,3 +339,21 @@ def run_check(
         favorite_drops=favorite_drops,
         notified=summary is not None and bool(notifiers),
     )
+
+
+def rescore_search(
+    session: Session, search_id: int, router: RoutingProvider, now: datetime
+) -> None:
+    """Re-score every row of a search from stored listings (no fetch).
+
+    Only commutes missing from the cache are routed.
+    """
+    search = session.get_one(Search, search_id)
+    criteria = Criteria.model_validate(search.criteria)
+    rows = session.scalars(
+        select(SearchListing)
+        .where(SearchListing.search_id == search_id)
+        .options(selectinload(SearchListing.listing))
+    ).all()
+    _score_rows(session, criteria, [(sl, sl.listing) for sl in rows], router, now)
+    session.commit()

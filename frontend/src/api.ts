@@ -4,14 +4,17 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type {
+  AuthStatus,
   CheckOut,
   GeocodeOut,
   ListingOut,
   ListingsOut,
+  LoginIn,
   MarkSeenOut,
   SearchIn,
   SearchOut,
   SettableStatus,
+  SetupIn,
   Tab,
 } from "./types";
 
@@ -75,16 +78,28 @@ function parseError(
   return { message: fallback, fieldErrors: [], code: null };
 }
 
+// Called when the API says the session is missing or gone (401), except
+// for the sign-in and setup calls themselves. Set by AuthGate.
+let unauthorizedHandler: (() => void) | null = null;
+
+export function onUnauthorized(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 async function request<T>(
   method: string,
   path: string,
   body?: unknown,
 ): Promise<T> {
   let res: Response;
+  // The custom header is part of the API's CSRF check.
+  const headers: Record<string, string> = { "X-Requested-With": "XMLHttpRequest" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
   try {
     res = await fetch(path, {
       method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers,
+      credentials: "same-origin",
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -101,6 +116,9 @@ async function request<T>(
       parsed,
       `Request failed (${res.status}).`,
     );
+    if (res.status === 401 && !path.startsWith("/api/auth/")) {
+      unauthorizedHandler?.();
+    }
     throw new ApiError(res.status, message, fieldErrors, code);
   }
   if (res.status === 204) return undefined as T;
@@ -110,6 +128,10 @@ async function request<T>(
 export const PAGE_SIZE = 10;
 
 export const api = {
+  authStatus: () => request<AuthStatus>("GET", "/api/auth/status"),
+  setup: (body: SetupIn) => request<{ username: string }>("POST", "/api/auth/setup", body),
+  login: (body: LoginIn) => request<{ username: string }>("POST", "/api/auth/login", body),
+  logout: () => request<{ ok: true }>("POST", "/api/auth/logout"),
   listSearches: () => request<SearchOut[]>("GET", "/api/searches"),
   getSearch: (id: number) => request<SearchOut>("GET", `/api/searches/${id}`),
   createSearch: (body: SearchIn) =>

@@ -180,3 +180,20 @@ export interface StatusIn {
 export interface MarkSeenOut {
   updated: number;
 }
+
+export interface AuthStatus {
+  enabled: boolean;
+  setup_required: boolean;
+  authenticated: boolean;
+  username: string | null;
+}
+
+export interface LoginIn {
+  username: string;
+  password: string;
+}
+
+export interface SetupIn extends LoginIn {
+  confirm: string;
+  code: string;
+}

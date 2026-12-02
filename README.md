@@ -52,7 +52,7 @@ You need Docker with the Compose plugin. All images support arm64, so a Raspberr
 
    `.env` is git-ignored. Edit it as described below.
 
-3. **Set a database password.** Change `POSTGRES_PASSWORD` in `.env`. The database is not published outside Docker, but pick something non-default anyway. Use letters and digits only (no `@ : / # % ?`), because Compose puts the password into the `DATABASE_URL` connection string. Set it before the first start: the password is fixed when `./data/postgres` is first created, and changing it later means deleting that directory, which deletes your data.
+3. **Set a database password.** `POSTGRES_PASSWORD` in `.env` is empty, and Compose refuses to start until you set it. Use a random value, for example the output of `openssl rand -hex 24`. Use letters and digits only (no `@ : / # % ?`), because Compose puts the password into the `DATABASE_URL` connection string. Set it before the first start: the password is fixed when `./data/postgres` is first created, and changing it later means deleting that directory, which deletes your data.
 
 4. **Get a free OpenRouteService key.** Sign up at <https://openrouteservice.org> (no credit card), create a token, and put it in `.env` as `ORS_API_KEY`. It is used to look up commute destination addresses (geocoding) and to estimate drive, bike and walk times. Without a key the app still works for everything except commutes.
 
@@ -112,7 +112,7 @@ To reach the app from outside your home without opening router ports, run a [Clo
    ```yaml
    services:
      cloudflared:
-       image: cloudflare/cloudflared:latest
+       image: cloudflare/cloudflared:2026.11.1
        restart: unless-stopped
        command: tunnel --no-autoupdate run
        environment:
@@ -125,7 +125,10 @@ To reach the app from outside your home without opening router ports, run a [Clo
        external: true
    ```
 
-   Start Virtual Realtor first (it creates the network), then `docker compose up -d` in the cloudflared folder.
+   Start Virtual Realtor first (it creates the network), then `docker compose up -d` in the cloudflared folder. The image version is pinned; see [Updating and backups](#updating-and-backups) for moving it forward.
+5. In the Cloudflare dashboard for your domain, turn on **SSL/TLS → Edge Certificates → Always Use HTTPS**. The app also redirects plain-http tunnel visits to https and sends an HSTS header (one year), so browsers stick to https.
+
+If `AUTH_ENABLED` is still false, visits through the tunnel get "Login is off. Set AUTH_ENABLED=true before using the domain." instead of the app, so a forgotten setting doesn't publish an open app.
 
 Only `realtor-web` is on that network, so the tunnel cannot reach the database, the api or the worker directly. Port 8081 is the tunnel's own listener: it is not published on the host, and only there does the app trust Cloudflare's `CF-Connecting-IP` header (to apply the sign-in limits to each visitor) and `X-Forwarded-Proto` (to mark the session cookie `Secure`). Port 8095 (the 8080 listener) keeps working on your home network and ignores those headers, so a LAN device cannot pose as tunnel traffic.
 
@@ -145,8 +148,10 @@ All settings live in `.env`.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `POSTGRES_PASSWORD` | `realtor` | Database password. Change it before the first start. Letters and digits only (it is embedded in `DATABASE_URL`); fixed once `./data/postgres` exists. |
+| `POSTGRES_PASSWORD` | none (required) | Database password; use a random one (`openssl rand -hex 24`). Set it before the first start. Letters and digits only (it is embedded in `DATABASE_URL`); fixed once `./data/postgres` exists. |
 | `PORT` | `8095` | Port the web UI is published on. |
+| `BIND_ADDR` | `0.0.0.0` | Host address the web port is published on. `0.0.0.0` means every IPv4 address of the Pi (not IPv6). Set the Pi's LAN address (for example `192.168.1.50`) to keep it off other interfaces such as a VPN. If you set `::` or another IPv6 address, remember IPv6 addresses are often reachable from the internet unless your router firewalls them. |
+| `ALLOWED_HOSTS` | empty | Optional comma-separated Host names the LAN port answers to, for example `pi.local,192.168.1.50`. Requests for any other name get no reply, which blunts DNS-rebinding tricks from web pages. Empty: answer any name. Does not affect the tunnel. |
 | `APP_BASE_URL` | `http://localhost:8095` | Base URL used for links in notifications. Set it to your domain when using a tunnel. |
 | `AUTH_ENABLED` | `false` | Require the household login. Turn on before connecting a domain. See [Login](#login). |
 | `ORS_API_KEY` | empty | OpenRouteService key for geocoding and commute times. |
@@ -166,7 +171,9 @@ git pull
 docker compose up -d --build
 ```
 
-Migrations run automatically. Your data is in `./data/`; back that directory up to keep your searches and statuses. This includes the login file in `./data/auth` (if it is lost, just create the login again). Some files there are owned by the containers' users, so copy with `sudo`.
+Migrations run automatically. Base images are pinned to a version tag (`postgres:17-alpine`, `python:3.12-slim`, `node:22-alpine`, `nginxinc/nginx-unprivileged:1.30-alpine`, `alpine:3.23`); `docker compose build --pull` fetches the latest patch release of those tags. To move to a newer version, edit the tag in `backend/Dockerfile`, `frontend/Dockerfile` or `compose.yaml` and rebuild. For cloudflared, change the tag in its `compose.yaml` to a newer [release](https://github.com/cloudflare/cloudflared/releases) and run `docker compose up -d` there.
+
+Your data is in `./data/`; back that directory up to keep your searches and statuses. This includes the login file in `./data/auth` (if it is lost, just create the login again). Some files there are owned by the containers' users, so copy with `sudo`.
 
 Upgrading from a version before the login and hardening changes: the containers are now named `realtor-*`, and `web` listens on 8080 (LAN, published as `PORT`) and 8081 (tunnel) inside the container. Run `docker compose up -d --build` as usual.
 
@@ -174,19 +181,33 @@ Upgrading from a version before the login and hardening changes: the containers 
 
 What the defaults protect against:
 
-- **Strangers on the internet** (with `AUTH_ENABLED=true`): every `/api` call needs a session. Passwords are stored only as argon2id hashes, guessing is slowed per visitor and locked out after 10 failures, and nginx rate-limits the sign-in and setup endpoints. The account can only be created with a setup code from the Pi's logs.
+- **Strangers on the internet** (with `AUTH_ENABLED=true`): every `/api` call needs a session. Passwords are stored only as argon2id hashes, guessing is slowed per visitor (IPv6 visitors per /64) and locked out after 10 failures, at most two password checks run at once, and nginx rate-limits the sign-in and setup endpoints per visitor and overall for the tunnel. The account can only be created with a setup code from the Pi's logs. Tunnel visits are forced to https, and are refused while login is off. Failed sign-ins and lockouts are logged with the visitor's address (`docker logs realtor-api`).
 - **Cross-site tricks:** the session cookie is `HttpOnly` and `SameSite=Lax` (and `Secure` over HTTPS), and state-changing requests must be JSON or carry an `X-Requested-With` header, which other sites cannot send. A strict Content-Security-Policy, `frame-ancestors 'none'`, `nosniff` and `no-referrer` headers are set.
-- **Breaking out to the Pi:** every long-running container runs as a non-root user (the database switches to `postgres` after start-up; the one-shot `init` runs as root with no network and only the chown/chmod capabilities), drops all Linux capabilities (the database keeps only the few its entrypoint needs to set up its data folder), cannot gain new privileges, and the api, worker and web have read-only filesystems. No container gets the Docker socket or privileged mode. The database and api are not published; only the web port is, and only `realtor-web` is on the tunnel's network.
+- **Breaking out to the Pi:** every long-running container runs as a non-root user (the database switches to `postgres` after start-up; the one-shot `init` runs as root with no network and only the chown/chmod capabilities), drops all Linux capabilities (the database keeps only the few its entrypoint needs to set up its data folder), cannot gain new privileges, and the api, worker and web have read-only filesystems. No container gets the Docker socket or privileged mode. The database and api are not published; only the web port is, and only `realtor-web` is on the tunnel's network. Internally web can reach only the api (network `front`), and only the api and worker can reach the database (network `back`). SMTP credentials go to the worker only.
 - **Resource abuse:** request bodies are capped at 64 KB, upstream timeouts are set, and containers have process-count and memory limits.
 
 What they don't protect against:
 
 - **A weak or shared-too-widely password.** The 12-character minimum helps; a long passphrase is better. Adding Cloudflare Access (above) is a strong second layer.
 - **Devices on your home network.** Port 8095 is plain HTTP and open to the LAN. With login off, anyone on the network has full access. (Faking Cloudflare's headers on port 8095 does not help: that listener drops them, and sign-in limits count the device's real address.)
-- **An attacker with many addresses.** Sign-in limits are per visitor address (nginx and the app both use Cloudflare's visitor address for tunnel traffic), so someone spreading guesses over many addresses gets more tries. A long password, or Cloudflare Access, is the defence.
+- **An attacker with many addresses.** Sign-in limits are per visitor address (nginx and the app both use Cloudflare's visitor address for tunnel traffic), so someone spreading guesses over many addresses gets more tries. A long password, or Cloudflare Access, is the defence. The overall cap on tunnel sign-ins also means a flood can make sign-in answer "try again" for everyone for a minute or two; existing sessions keep working.
 - **A compromised dependency or base image.** Dependencies are pinned and were audited (`pip-audit`, `npm audit`) when this was written, but new problems appear; update with `git pull` and rebuild now and then.
 - **Someone with access to the Pi** (or your Cloudflare account). They can read the database and the logs, and reset the login.
+- **Containers reaching other devices on your LAN.** The worker and api need the internet (listings, routing, ntfy, mail), and Docker lets them reach your home network too. If one were compromised it could probe your router or NAS. To block that, add a host firewall rule (see [below](#optional-stop-containers-reaching-your-lan)).
 - **Memory limits on Raspberry Pi OS:** the kernel ships with the memory cgroup off, so Docker ignores `mem_limit` (it warns "Your kernel does not support memory limit capabilities"). To enforce the limits, add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` and reboot.
+
+### Optional: stop containers reaching your LAN
+
+Docker routes container traffic through the `DOCKER-USER` iptables chain. These rules let containers reach the internet but refuse new connections from them to your home network, while replies to your own browsers still flow. Replace `192.168.1.0/24` with your LAN range. Docker networks normally come from `172.16.0.0/12`; check with `docker network inspect virtual-realtor_back --format '{{(index .IPAM.Config 0).Subnet}}'` (and `_front`) and adjust `-s` if yours differ.
+
+```sh
+sudo iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.1.0/24 -m conntrack --ctstate NEW -j REJECT
+# Only if you send email through a server on your LAN (address and port are examples).
+# Run it after the line above: -I puts it first, so it is checked before the REJECT.
+sudo iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.1.10 -p tcp --dport 587 -j ACCEPT
+```
+
+These rules are lost on reboot; save them with your distribution's tool (for example the `iptables-persistent` package). If name lookups fail in the containers afterwards, your DNS server is on the LAN (for example a Pi-hole): allow it the same way as the mail example, for udp and tcp port 53.
 
 ## How scoring works
 

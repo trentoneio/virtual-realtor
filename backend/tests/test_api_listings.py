@@ -162,6 +162,23 @@ def test_price_drop_tag_within_14_days(client, db_session, search):
     ]
 
 
+def test_resurfaced_amount_measured_from_baseline(client, db_session, search):
+    # Ruled out at 400k, resurfaced at 375k, then a further 5k step drop.
+    lid = add(
+        db_session,
+        search,
+        1,
+        price=370_000,
+        resurfaced=True,
+        baseline_price=400_000,
+        price_drop_amount=5_000,
+        price_drop_at=NOW,
+    )
+    [home] = client.get(url(search, "new")).json()["listings"]
+    assert home["listing_id"] == lid
+    assert {"kind": "resurfaced", "amount": 30_000} in home["tags"]
+
+
 def test_rule_out_sets_baseline_and_hides(client, db_session, search):
     lid = add(db_session, search, 1, score=80, price=450_000)
     resp = client.post(status_url(search, lid), json={"status": "ruled_out"})

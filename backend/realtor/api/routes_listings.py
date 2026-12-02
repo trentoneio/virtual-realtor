@@ -40,12 +40,20 @@ def _in_tab(sl: SearchListing, tab: Tab) -> bool:
     return sl.status == Status.ruled_out
 
 
+def _since_ruled_out(sl: SearchListing) -> int | None:
+    """Total drop since the rule-out, not the latest step drop."""
+    price = sl.listing.price
+    if sl.baseline_price is not None and price is not None:
+        return sl.baseline_price - price
+    return sl.price_drop_amount
+
+
 def _tags(sl: SearchListing, now: datetime) -> list[TagOut]:
     tags: list[TagOut] = []
     if sl.status == Status.new:
         tags.append(TagOut(kind="new"))
     if sl.resurfaced:
-        tags.append(TagOut(kind="resurfaced", amount=sl.price_drop_amount))
+        tags.append(TagOut(kind="resurfaced", amount=_since_ruled_out(sl)))
     else:
         drop = price_tag(sl.tracking(), now)
         if drop is not None:

@@ -89,8 +89,9 @@ export default function ListingCard({ listing: l, selected, onSelect, onStatus }
           <>
             <ScoreBreakdown items={l.breakdown} />
             {l.notes.map((n) => (
+              // Notes arrive with their own "⚠ " prefix.
               <div key={n} className="warn">
-                ⚠ {n}
+                {n}
               </div>
             ))}
             <div className="actions" onClick={(e) => e.stopPropagation()}>

@@ -23,7 +23,7 @@ function make(over: Partial<ListingOut> = {}): ListingOut {
       { key: "hoa", label: "HOA", value: null, sub_score: null, weight: 0, ignored: true },
       { key: "lot", label: "Lot size", value: null, sub_score: null, weight: 2, ignored: true },
     ],
-    notes: ["Lot size not listed: ignored in this score"],
+    notes: ["⚠ Lot size not listed: ignored in this score"],
     commutes: [{ label: "Alex", minutes: 31, estimated: true, padded: true }],
     status: "seen",
     off_market: false,
@@ -37,7 +37,7 @@ const noop = () => {};
 describe("ListingCard", () => {
   it("shows notes, breakdown and commute when selected", () => {
     render(<ListingCard listing={make()} selected onSelect={noop} onStatus={noop} />);
-    expect(screen.getByText(/Lot size not listed/)).toBeInTheDocument();
+    expect(screen.getByText("⚠ Lot size not listed: ignored in this score")).toBeInTheDocument();
     expect(screen.getByText("Alex ~31 min*")).toBeInTheDocument();
     expect(screen.getByText(/~\$2,410\/mo est\./)).toBeInTheDocument();
     expect(screen.getByText("⚠ couldn't verify")).toBeInTheDocument();

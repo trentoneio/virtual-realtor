@@ -141,6 +141,12 @@ describe("ResultsPage", () => {
     expect(await screen.findByText("1 Main St")).toBeInTheDocument();
   });
 
+  it("shows the backend's check error as is", async () => {
+    search.last_error = "Last check failed: timed out";
+    renderPage();
+    expect(await screen.findByText("Last check failed: timed out")).toBeInTheDocument();
+  });
+
   it("shows the new-tab empty state", async () => {
     master = [listing(2, "seen")];
     renderPage();

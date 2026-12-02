@@ -667,3 +667,41 @@ def test_parallel_guesses_from_one_address_are_reserved(client, app, monkeypatch
     # The 5th guess was counted before verifying, so its twin had to wait.
     assert len(calls) == 1
     assert sorted(r.status_code for r in results) == [401, 429]
+
+
+def test_corrupt_user_file_logged_once(client, app, tmp_path, caplog):
+    signed_up(client, app)
+    (tmp_path / "auth" / "user.json").write_text("{not json")
+    caplog.set_level(logging.ERROR, logger="realtor.auth")
+    caplog.clear()
+    for _ in range(3):
+        assert client.get("/api/auth/status").json()["setup_required"] is True
+    assert caplog.text.count("unreadable") == 1
+
+
+@pytest.mark.parametrize("breakage", ["permissions", "directory"])
+def test_unreadable_user_file_fails_closed(app, tmp_path, caplog, breakage):
+    from realtor.auth.store import UserStore
+
+    store = UserStore(tmp_path / "broken")
+    store.dir.mkdir(parents=True)
+    if breakage == "permissions":
+        store.path.write_text("{}")
+        store.path.chmod(0)
+        if os.access(store.path, os.R_OK):
+            pytest.skip("running as root: permissions are not enforced")
+    else:
+        store.path.mkdir()
+    caplog.set_level(logging.ERROR, logger="realtor.auth")
+    with pytest.raises(OSError):
+        store.load()
+    assert "user.json" in caplog.text
+    # Through the API: an error, never "no account, please set up".
+    # (At startup the same error stops the api, which also fails closed.)
+    with TestClient(app, raise_server_exceptions=False) as c:
+        app.state.auth.store = store
+        resp = c.get("/api/auth/status")
+        assert resp.status_code == 500
+        assert c.get("/api/searches").status_code in (401, 500)  # never open
+    if breakage == "permissions":
+        store.path.chmod(0o600)

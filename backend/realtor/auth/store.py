@@ -33,26 +33,43 @@ class UserStore:
     def __init__(self, directory: str | Path) -> None:
         self.dir = Path(directory)
         self.path = self.dir / "user.json"
+        self._reported_corrupt = False
 
     def load(self) -> User | None:
         """The account, or None if there is none (or the file is unreadable)."""
         try:
             data = json.loads(self.path.read_text())
-            return User(
+            user = User(
                 username=str(data["username"]),
                 password_hash=str(data["password_hash"]),
                 created_at=str(data["created_at"]),
             )
+            self._reported_corrupt = False
+            return user
         except FileNotFoundError:
+            self._reported_corrupt = False
             return None
-        except (ValueError, KeyError, TypeError, OSError) as exc:
-            # Treated as no account: setup (which needs the code) replaces it.
+        except (ValueError, KeyError, TypeError) as exc:
+            # Garbled contents: treated as no account, so setup (which still
+            # needs the code) replaces it. Reported once, not per request.
+            if not self._reported_corrupt:
+                log.error(
+                    "Login file %s is unreadable (%s); create the login again.",
+                    self.path,
+                    exc.__class__.__name__,
+                )
+                self._reported_corrupt = True
+            return None
+        except OSError as exc:
+            # Can't read it at all (permissions, a directory in the way):
+            # fail closed rather than offer setup to whoever asks first.
             log.error(
-                "Login file %s is unreadable (%s); create the login again.",
+                "Cannot read login file %s (%s); fix its owner or mode "
+                "(the api runs as uid 10001).",
                 self.path,
                 exc.__class__.__name__,
             )
-            return None
+            raise
 
     def create(self, username: str, password: str) -> User:
         """Write user.json atomically (0600); refuse if one already exists."""

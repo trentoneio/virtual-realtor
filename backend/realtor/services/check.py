@@ -278,7 +278,8 @@ def _locations_unchanged(
     """True if the stored locations are still the ones just fetched.
 
     Locks the search row, so a concurrent edit either committed before
-    (and is seen here) or waits until this check commits.
+    (and is seen here) or waits until this check commits. This is also
+    the compare in compare-and-clear for the re-baseline flag.
     """
     stored = session.scalar(
         select(Search.criteria).where(Search.id == search_id).with_for_update()
@@ -368,7 +369,20 @@ def _apply_check(
     rebaseline = bool(search.rebaseline_pending)
     if kind == "sweep":
         seen = {row.id for _, row in fetched}
-        if rebaseline and (not listings or listings.incomplete):
+        if not _locations_unchanged(session, search_id, criteria.locations):
+            # The locations were edited while this sweep ran (possible
+            # even before the first sweep, when an edit sets no flag):
+            # its result covers the old area, so count no misses, drop
+            # nothing, and re-baseline on the next sweep.
+            logger.warning(
+                "locations of search %d changed during its sweep; "
+                "re-baselining on the next sweep",
+                search_id,
+            )
+            _mark_seen(rows_by_listing, seen, now)
+            search.rebaseline_pending = True
+            rebaseline = True  # also keeps its new homes silent
+        elif rebaseline and (not listings or listings.incomplete):
             # An empty or incomplete result may leave out homes that are
             # still listed: drop nothing, and let the next complete
             # sweep finish the re-baseline.
@@ -380,10 +394,7 @@ def _apply_check(
             _mark_seen(rows_by_listing, seen, now)
         elif rebaseline:
             _rebaseline(session, rows_by_listing, seen, now)
-            # Compare and clear: if the locations changed again during
-            # this sweep, the next sweep must re-baseline for them.
-            if _locations_unchanged(session, search_id, criteria.locations):
-                search.rebaseline_pending = False
+            search.rebaseline_pending = False
         else:
             partial = bool(listings.incomplete)
             if partial:

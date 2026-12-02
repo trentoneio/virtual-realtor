@@ -379,7 +379,9 @@ def _rebaseline_setup(db_session):
     row_for(db_session, search, "seen").status = Status.seen.value
     row_for(db_session, search, "fav").status = Status.favorited.value
     row_for(db_session, search, "out").status = Status.ruled_out.value
-    search.rebaseline_pending = True  # locations were edited
+    # The locations were edited, as a PUT does it.
+    search.criteria = {**search.criteria, "locations": ["Shelbyville, IL"]}
+    search.rebaseline_pending = True
     db_session.commit()
     return search, source
 
@@ -432,7 +434,7 @@ def test_rebaseline_flag_kept_if_locations_change_mid_sweep(db_session):
         # Another request moves the search again while the fetch runs.
         with Session(db_session.get_bind()) as other:
             s = other.get(Search, search.id)
-            s.criteria = {**s.criteria, "locations": ["Shelbyville, IL"]}
+            s.criteria = {**s.criteria, "locations": ["Chatham, IL"]}
             s.rebaseline_pending = True
             other.commit()
         return result
@@ -442,46 +444,106 @@ def test_rebaseline_flag_kept_if_locations_change_mid_sweep(db_session):
 
     db_session.expire_all()
     search = db_session.get(Search, search.id)
-    assert search.criteria["locations"] == ["Shelbyville, IL"]
+    assert search.criteria["locations"] == ["Chatham, IL"]
     # The sweep covered the previous area: the next one re-baselines.
     assert search.rebaseline_pending is True
 
 
-def _assert_rebaseline_unfinished(db_session, search):
+def _assert_removed_area_settled(db_session, search):
     db_session.expire_all()
-    # Nothing is dropped or flagged: the homes may still be listed.
-    for source_id in ("seen", "fav", "out"):
+    assert row_for(db_session, search, "seen") is None  # untracked
+    for source_id in ("fav", "out"):
         sl = row_for(db_session, search, source_id)
-        assert sl is not None
-        assert not sl.out_of_area and not sl.off_market
+        assert sl.out_of_area and not sl.off_market
     search = db_session.get(Search, search.id)
-    assert search.rebaseline_pending is True  # the next sweep finishes it
+    assert search.rebaseline_pending is False
     assert search.last_error is None
     assert search.last_sweep_at == T1
 
 
-def test_empty_rebaseline_sweep_keeps_rows_and_flag(db_session):
+def test_empty_rebaseline_sweep_settles_removed_area(db_session):
     search, source = _rebaseline_setup(db_session)
-    source.listings = []  # the new area may have no homes, or a block
+    source.listings = []  # the new area has no homes for sale
 
     check(db_session, search, "sweep", source, FakeRouter(), now=T1)
 
-    _assert_rebaseline_unfinished(db_session, search)
+    _assert_removed_area_settled(db_session, search)
 
 
-def test_incomplete_rebaseline_sweep_keeps_rows_and_flag(db_session):
+def test_incomplete_rebaseline_sweep_settles_removed_area(db_session):
     search, source = _rebaseline_setup(db_session)
     source.listings = [make_listing("new-area")]
-    source.incomplete = ["Springfield, IL: 1 record(s) skipped"]
+    source.incomplete = ["Shelbyville, IL: 1 record(s) skipped"]
 
     check(db_session, search, "sweep", source, FakeRouter(), now=T1)
 
-    _assert_rebaseline_unfinished(db_session, search)
+    _assert_removed_area_settled(db_session, search)
     new = row_for(db_session, search, "new-area")
-    assert new is not None and new.notified is True  # still silent
+    assert new.location == "Shelbyville, IL" and new.notified is True
 
-    # A later complete sweep finishes the re-baseline.
-    source.incomplete = []
+
+def _two_area_search(db_session):
+    """Swept search over two areas; the first is then removed."""
+    search = make_search(db_session)
+    search.criteria = {
+        **search.criteria,
+        "locations": ["Springfield, IL", "Chatham, IL"],
+    }
+    db_session.commit()
+    source = FakeSource([make_listing("gone"), make_listing("stay")])
+    source.location_of = {"stay": "Chatham, IL"}
+    check(db_session, search, "sweep", source, FakeRouter())
+    search.criteria = {**search.criteria, "locations": ["Chatham, IL"]}
+    search.rebaseline_pending = True
+    db_session.commit()
+    return search, source
+
+
+def test_rebaseline_leaves_rows_of_kept_locations_to_normal_rules(db_session):
+    search, source = _two_area_search(db_session)
+    source.listings = [make_listing("other")]  # complete, "stay" missing
+
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    db_session.expire_all()
+    assert row_for(db_session, search, "gone") is None
+    stay = row_for(db_session, search, "stay")
+    assert (stay.off_market, stay.out_of_area, stay.missed_sweeps) == (
+        False, False, 1
+    )
+    assert db_session.get(Search, search.id).rebaseline_pending is False
+    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
+    assert row_for(db_session, search, "stay").off_market is True
+
+
+def test_empty_rebaseline_counts_no_misses_in_kept_locations(db_session):
+    search, source = _two_area_search(db_session)
+    source.listings = []
+
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    db_session.expire_all()
+    assert row_for(db_session, search, "gone") is None
+    stay = row_for(db_session, search, "stay")
+    assert (stay.off_market, stay.missed_sweeps) == (False, 0)
+    assert db_session.get(Search, search.id).rebaseline_pending is False
+
+
+def test_legacy_rows_kept_until_a_complete_rebaseline_sweep(db_session):
+    search, source = _rebaseline_setup(db_session)
+    for source_id in ("seen", "fav", "out"):
+        row_for(db_session, search, source_id).location = None  # pre-0005
+    db_session.commit()
+
+    source.listings = []
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+    db_session.expire_all()
+    for source_id in ("seen", "fav", "out"):
+        sl = row_for(db_session, search, source_id)
+        assert not sl.out_of_area and not sl.off_market
+    assert db_session.get(Search, search.id).rebaseline_pending is True
+
+    source.listings = [make_listing("new-area")]
     check(db_session, search, "sweep", source, FakeRouter(), now=T2)
     db_session.expire_all()
     assert row_for(db_session, search, "seen") is None

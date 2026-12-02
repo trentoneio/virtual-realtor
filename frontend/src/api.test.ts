@@ -38,6 +38,16 @@ describe("api errors", () => {
     expect(err.status).toBe(404);
   });
 
+  it("reads a coded detail's code and message", async () => {
+    stubFetch(
+      json({ detail: { code: "check_running", message: "Busy, try later." } }, 409),
+    );
+    const err = await failure();
+    expect(err.status).toBe(409);
+    expect(err.code).toBe("check_running");
+    expect(err.message).toBe("Busy, try later.");
+  });
+
   it("includes the field path in FastAPI 422 messages", async () => {
     stubFetch(
       json(

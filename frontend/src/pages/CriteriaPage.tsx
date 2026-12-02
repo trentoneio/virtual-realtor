@@ -31,8 +31,6 @@ const HOME: [NumericKey, string, string | undefined][] = [
   ["max_hoa", "HOA", "$ per month"],
 ];
 
-// The API refuses location edits (409) while a check or rescore runs.
-const CHECK_BUSY_PREFIX = "A check is running";
 const LOCATIONS_BUSY_HINT =
   "A check is running — change the locations when it finishes.";
 
@@ -71,10 +69,9 @@ function SearchForm({
   const setTop = (p: Partial<SearchIn>) => setForm((f) => ({ ...f, ...p }));
 
   const fieldErrors = error instanceof ApiError ? error.fieldErrors : [];
+  // The API refuses location edits while a check or rescore runs.
   const busyError =
-    error instanceof ApiError &&
-    error.status === 409 &&
-    error.message.startsWith(CHECK_BUSY_PREFIX)
+    error instanceof ApiError && error.code === "check_running"
       ? error.message
       : null;
   const unmatched = unmatchedErrors(fieldErrors);

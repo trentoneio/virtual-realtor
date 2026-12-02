@@ -138,9 +138,12 @@ def test_location_change_blocked_while_busy(client, db_session, status, kind):
     resp = client.put(f"/api/searches/{sid}", json=moved)
 
     assert resp.status_code == 409
-    assert resp.json()["detail"] == (
-        "A check is running for this search. Try again when it finishes."
-    )
+    assert resp.json()["detail"] == {
+        "code": "check_running",
+        "message": (
+            "A check is running for this search. Try again when it finishes."
+        ),
+    }
     db_session.expire_all()
     search = db_session.get(Search, sid)
     assert search.criteria["locations"] == ["Austin, TX"]
@@ -168,7 +171,12 @@ def test_duplicate_name_conflict(client):
     client.post("/api/searches", json=body("Austin"))
     resp = client.post("/api/searches", json=body("austin"))
     assert resp.status_code == 409
-    assert resp.json() == {"detail": "A search with that name already exists."}
+    assert resp.json() == {
+        "detail": {
+            "code": "duplicate_name",
+            "message": "A search with that name already exists.",
+        }
+    }
     other = client.post("/api/searches", json=body("Dallas")).json()["id"]
     resp = client.put(f"/api/searches/{other}", json=body("AUSTIN"))
     assert resp.status_code == 409

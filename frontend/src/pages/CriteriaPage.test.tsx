@@ -259,12 +259,25 @@ describe("CriteriaPage while a check runs", () => {
   });
 
   it("shows the API's busy message in the search area", async () => {
-    renderEdit(existing(false), 409, { detail: BUSY });
+    renderEdit(existing(false), 409, {
+      detail: { code: "check_running", message: BUSY },
+    });
     const loc = await screen.findByLabelText("Location 1");
     fireEvent.change(loc, { target: { value: "Meridian, ID" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const msg = await screen.findByText(BUSY);
     expect(msg).toHaveClass("field-error");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps other conflicts in the summary banner", async () => {
+    const taken = "A check is running out of names."; // text must not matter
+    renderEdit(existing(false), 409, {
+      detail: { code: "duplicate_name", message: taken },
+    });
+    const loc = await screen.findByLabelText("Location 1");
+    fireEvent.change(loc, { target: { value: "Meridian, ID" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(taken);
   });
 });

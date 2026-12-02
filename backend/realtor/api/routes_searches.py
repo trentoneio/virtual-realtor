@@ -99,7 +99,9 @@ def _check_name_free(
     if exclude_id is not None:
         query = query.where(Search.id != exclude_id)
     if session.scalar(query) is not None:
-        raise HTTPException(409, DUPLICATE)
+        raise HTTPException(
+            409, {"code": "duplicate_name", "message": DUPLICATE}
+        )
 
 
 @router.get("/api/searches", response_model=list[SearchOut])
@@ -140,7 +142,9 @@ def update_search(
     if moved and search.id in _busy_search_ids(session, [search.id]):
         # A check fetched for the old area could otherwise be applied
         # against the new one and call homes off market.
-        raise HTTPException(409, CHECK_RUNNING)
+        raise HTTPException(
+            409, {"code": "check_running", "message": CHECK_RUNNING}
+        )
     for field, value in body.model_dump(exclude={"criteria"}).items():
         setattr(search, field, value)
     search.criteria = new_criteria

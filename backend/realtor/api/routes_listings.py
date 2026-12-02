@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
@@ -22,6 +22,8 @@ router = APIRouter()
 Tab = Literal["new", "all", "shortlist", "ruled_out"]
 TABS: tuple[Tab, ...] = ("new", "all", "shortlist", "ruled_out")
 NOT_IN_SEARCH = "Home not found in this search."
+PAGE_SIZE = 10
+MAX_PAGE_SIZE = 50
 
 
 def get_now() -> datetime:
@@ -103,9 +105,12 @@ def _sort_key(sl: SearchListing) -> tuple:
 def list_listings(
     search_id: int,
     tab: Tab = "new",
+    page: int = Query(1, ge=1),
+    page_size: int = Query(PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     session: Session = Depends(get_session),
     now: datetime = Depends(get_now),
 ):
+    """One page of a tab, best first; a page past the end is the last."""
     _get_or_404(session, search_id)
     rows = session.scalars(
         select(SearchListing)
@@ -114,7 +119,16 @@ def list_listings(
     ).all()
     counts = TabCounts(**{t: sum(_in_tab(r, t) for r in rows) for t in TABS})
     shown = sorted((r for r in rows if _in_tab(r, tab)), key=_sort_key)
-    return ListingsOut(counts=counts, listings=[_out(r, now) for r in shown])
+    last_page = max(1, -(-len(shown) // page_size))
+    page = min(page, last_page)
+    start = (page - 1) * page_size
+    return ListingsOut(
+        counts=counts,
+        listings=[_out(r, now) for r in shown[start : start + page_size]],
+        page=page,
+        page_size=page_size,
+        total=len(shown),
+    )
 
 
 @router.post(

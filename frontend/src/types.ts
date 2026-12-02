@@ -165,7 +165,10 @@ export interface TabCounts {
 
 export interface ListingsOut {
   counts: TabCounts;
-  listings: ListingOut[];
+  listings: ListingOut[]; // the requested page only
+  page: number; // 1-based; the API clamps a page past the end to the last
+  page_size: number;
+  total: number; // homes in the requested tab
 }
 
 export interface StatusIn {

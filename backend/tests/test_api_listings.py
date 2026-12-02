@@ -285,3 +285,52 @@ def test_price_edge_item_serializes(client, db_session, search):
     [h] = client.get(url(search)).json()["listings"]
     assert h["breakdown"][0]["mode"] == "bonus"
     assert h["breakdown"][0]["value"] == 1.2
+
+
+def page(client, search, tab="all", **params):
+    query = "&".join(f"{k}={v}" for k, v in params.items())
+    resp = client.get(f"{url(search, tab)}&{query}" if query else url(search, tab))
+    assert resp.status_code == 200
+    return resp.json()
+
+
+def test_listings_paged_ten_by_default(client, db_session, search):
+    # Inserted in an order unrelated to the sort: scores 1..23.
+    by_score = {}
+    for n in (5, 17, 1, 23, 9, 12, 3, 20, 14, 7, 22, 2, 11, 19, 6, 15, 8,
+              21, 4, 13, 18, 10, 16):
+        by_score[n] = add(db_session, search, n, score=float(n))
+    expected = [by_score[n] for n in range(23, 0, -1)]
+
+    first = page(client, search)
+    assert (first["page"], first["page_size"], first["total"]) == (1, 10, 23)
+    assert [h["listing_id"] for h in first["listings"]] == expected[:10]
+    assert first["counts"]["all"] == 23
+
+    second = page(client, search, page=2)
+    assert [h["listing_id"] for h in second["listings"]] == expected[10:20]
+    third = page(client, search, page=3)
+    assert [h["listing_id"] for h in third["listings"]] == expected[20:]
+
+    big = page(client, search, page=1, page_size=50)
+    assert [h["listing_id"] for h in big["listings"]] == expected
+
+
+def test_out_of_range_page_returns_last_page(client, db_session, search):
+    for n in range(1, 13):
+        add(db_session, search, n, score=float(n))
+    data = page(client, search, page=7)
+    assert data["page"] == 2 and data["total"] == 12
+    assert len(data["listings"]) == 2
+
+
+def test_empty_tab_page(client, db_session, search):
+    add(db_session, search, 1, score=50)
+    data = page(client, search, tab="shortlist", page=3)
+    assert (data["page"], data["total"], data["listings"]) == (1, 0, [])
+    assert data["counts"]["all"] == 1
+
+
+@pytest.mark.parametrize("params", ["page=0", "page_size=0", "page_size=51"])
+def test_bad_paging_rejected(client, db_session, search, params):
+    assert client.get(f"{url(search, 'all')}&{params}").status_code == 422

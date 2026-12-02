@@ -6,7 +6,11 @@ import { defaultSearch } from "../components/criteria/defaults";
 import type { ListingOut, SearchOut, Tab } from "../types";
 import ResultsPage from "./ResultsPage";
 
-vi.mock("../components/MapView", () => ({ default: () => <div data-testid="map" /> }));
+vi.mock("../components/MapView", () => ({
+  default: ({ listings }: { listings: ListingOut[] }) => (
+    <div data-testid="map">{listings.map((l) => l.listing_id).join(",")}</div>
+  ),
+}));
 
 function listing(id: number, status: string): ListingOut {
   return {
@@ -67,10 +71,19 @@ function fakeFetch(path: string, init?: RequestInit) {
         master.filter((m) => inTab(m, t)).length,
       ]),
     );
+    const shown = master.filter((m) => inTab(m, tab));
+    const size = Number(path.match(/page_size=(\d+)/)?.[1] ?? 10);
+    const last = Math.max(1, Math.ceil(shown.length / size));
+    const page = Math.min(Number(path.match(/[?&]page=(\d+)/)?.[1] ?? 1), last);
     return Promise.resolve(
       json({
         counts,
-        listings: master.filter((m) => inTab(m, tab)).map((m) => ({ ...m })),
+        listings: shown
+          .slice((page - 1) * size, page * size)
+          .map((m) => ({ ...m })),
+        page,
+        page_size: size,
+        total: shown.length,
       }),
     );
   }
@@ -180,5 +193,67 @@ describe("ResultsPage", () => {
     // The server has not reported running yet; the UI must not flip back.
     await new Promise((r) => setTimeout(r, 100));
     expect(screen.getByText("Checking…")).toBeInTheDocument();
+  });
+
+  describe("paging", () => {
+    const ids = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => String(from + i)).join(",");
+
+    beforeEach(() => {
+      master = Array.from({ length: 25 }, (_, i) => listing(i + 1, "new"));
+    });
+
+    it("shows ten homes per page with Prev and Next", async () => {
+      renderPage();
+      expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
+      expect(screen.getByTestId("map")).toHaveTextContent(ids(1, 10));
+      expect(screen.getByRole("button", { name: "Prev" })).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(await screen.findByText("Page 2 of 3")).toBeInTheDocument();
+      expect(await screen.findByText("11 Main St")).toBeInTheDocument();
+      expect(screen.queryByText("1 Main St")).toBeNull();
+      // The map shows the current page's homes only.
+      expect(screen.getByTestId("map")).toHaveTextContent(ids(11, 20));
+      expect(calls).toContain("GET /api/searches/1/listings?tab=new&page=2&page_size=10");
+
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(await screen.findByText("Page 3 of 3")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Prev" }));
+      expect(await screen.findByText("Page 2 of 3")).toBeInTheDocument();
+    });
+
+    it("resets to page 1 when switching tabs", async () => {
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+      expect(await screen.findByText("Page 2 of 3")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("tab", { name: /All matches/ }));
+      expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
+      expect(calls).toContain("GET /api/searches/1/listings?tab=all&page=1&page_size=10");
+      fireEvent.click(screen.getByRole("tab", { name: /^New/ }));
+      expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
+      expect(await screen.findByText("1 Main St")).toBeInTheDocument();
+    });
+
+    it("keeps the page when a card is opened and marked seen", async () => {
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+      fireEvent.click(await screen.findByText("12 Main St"));
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "New (24)" })).toBeInTheDocument(),
+      );
+      expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+      expect(screen.getByText("12 Main St")).toBeInTheDocument();
+      expect(screen.getByText("11 Main St")).toBeInTheDocument();
+      expect(screen.getByText("✕ Rule out")).toBeInTheDocument();
+    });
+
+    it("hides the pager when everything fits on one page", async () => {
+      master = [listing(1, "new")];
+      renderPage();
+      expect(await screen.findByText("1 Main St")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    });
   });
 });

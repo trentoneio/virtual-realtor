@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
+  PAGE_SIZE,
   keys,
   useCheckNow,
   useListings,
@@ -31,11 +32,12 @@ const EMPTY: Record<Tab, string> = {
 export default function ResultsPage() {
   const id = Number(useParams().id);
   const [tab, setTab] = useState<Tab>("new");
+  const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const search = useSearch(id);
-  const listings = useListings(id, tab);
-  const setStatus = useSetListingStatus(id, tab);
+  const listings = useListings(id, tab, page);
+  const setStatus = useSetListingStatus(id, tab, page);
   const markSeen = useMarkAllSeen(id);
   const checkNow = useCheckNow(id);
 
@@ -51,6 +53,13 @@ export default function ResultsPage() {
     wasRunning.current = checkRunning;
   }, [checkRunning, id, qc]);
 
+  // The API clamps a page past the end (e.g. after a check shrank the
+  // list) to the last page; follow it so the cache keys line up.
+  const servedPage = listings.data?.page;
+  useEffect(() => {
+    if (servedPage !== undefined && servedPage !== page) setPage(servedPage);
+  }, [servedPage, page]);
+
   if (search.isPending) return <div className="page muted">Loading…</div>;
   if (search.error) return <div className="page error">{search.error.message}</div>;
   const s = search.data;
@@ -58,6 +67,13 @@ export default function ResultsPage() {
   const counts = listings.data?.counts;
   const running = s.check_running || checkNow.isPending;
   const padded = rows.some((l) => l.commutes.some((c) => c.padded));
+  const total = listings.data?.total ?? 0;
+  const pageSize = listings.data?.page_size ?? PAGE_SIZE;
+  const pages = Math.max(page, Math.ceil(total / pageSize));
+  const goTo = (p: number) => {
+    setPage(p);
+    setSelectedId(null);
+  };
 
   return (
     <div className="results">
@@ -72,6 +88,7 @@ export default function ResultsPage() {
               className={t === tab ? "tab on" : "tab"}
               onClick={() => {
                 setTab(t);
+                setPage(1);
                 setSelectedId(null);
               }}
             >
@@ -137,6 +154,25 @@ export default function ResultsPage() {
               }
             />
           ))}
+          {pages > 1 && (
+            <div className="pager">
+              <button
+                className="btn"
+                disabled={page <= 1}
+                onClick={() => goTo(page - 1)}
+              >
+                Prev
+              </button>
+              <span className="muted">{`Page ${page} of ${pages}`}</span>
+              <button
+                className="btn"
+                disabled={page >= pages}
+                onClick={() => goTo(page + 1)}
+              >
+                Next
+              </button>
+            </div>
+          )}
           {padded && (
             <p className="muted">* est., includes rush-hour padding</p>
           )}

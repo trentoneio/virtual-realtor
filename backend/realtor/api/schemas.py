@@ -128,7 +128,10 @@ class TabCounts(BaseModel):
 
 class ListingsOut(BaseModel):
     counts: TabCounts
-    listings: list[ListingOut]
+    listings: list[ListingOut]  # the requested page only
+    page: int  # 1-based; a page past the end is clamped to the last
+    page_size: int
+    total: int  # homes in the requested tab
 
 
 class StatusIn(BaseModel):

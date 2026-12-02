@@ -248,6 +248,14 @@ input[type="number"] {
   flex-wrap: wrap;
 }
 
+.pager {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: center;
+  margin: 0.75rem 0;
+}
+
 .tab {
   background: none;
   border: 0;

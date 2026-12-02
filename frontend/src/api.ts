@@ -87,6 +87,8 @@ async function request<T>(
   return (await res.json()) as T;
 }
 
+export const PAGE_SIZE = 10;
+
 export const api = {
   listSearches: () => request<SearchOut[]>("GET", "/api/searches"),
   getSearch: (id: number) => request<SearchOut>("GET", `/api/searches/${id}`),
@@ -100,8 +102,11 @@ export const api = {
     request<GeocodeOut>("POST", "/api/geocode", { address }),
   checkNow: (id: number) =>
     request<CheckOut>("POST", `/api/searches/${id}/check`),
-  listListings: (id: number, tab: Tab) =>
-    request<ListingsOut>("GET", `/api/searches/${id}/listings?tab=${tab}`),
+  listListings: (id: number, tab: Tab, page = 1) =>
+    request<ListingsOut>(
+      "GET",
+      `/api/searches/${id}/listings?tab=${tab}&page=${page}&page_size=${PAGE_SIZE}`,
+    ),
   setListingStatus: (id: number, listingId: number, status: SettableStatus) =>
     request<ListingOut>(
       "POST",
@@ -115,7 +120,8 @@ export const api = {
 export const keys = {
   searches: ["searches"] as const,
   search: (id: number) => ["searches", id] as const,
-  listings: (id: number, tab: Tab) => ["listings", id, tab] as const,
+  listings: (id: number, tab: Tab, page: number) =>
+    ["listings", id, tab, page] as const,
   listingsFor: (id: number) => ["listings", id] as const,
 };
 
@@ -175,10 +181,10 @@ export function useCheckNow(id: number) {
   });
 }
 
-export const useListings = (id: number, tab: Tab) =>
+export const useListings = (id: number, tab: Tab, page: number) =>
   useQuery({
-    queryKey: keys.listings(id, tab),
-    queryFn: () => api.listListings(id, tab),
+    queryKey: keys.listings(id, tab, page),
+    queryFn: () => api.listListings(id, tab, page),
   });
 
 function inTab(l: ListingOut, tab: Tab): boolean {
@@ -191,17 +197,18 @@ function inTab(l: ListingOut, tab: Tab): boolean {
 const TAB_NAMES: Tab[] = ["new", "all", "shortlist", "ruled_out"];
 
 /**
- * Patch the changed listing into the current tab's cache so the card stays
- * put (in its new state) until the user switches tabs; the other tabs are
- * refetched. Tab counts are adjusted locally.
+ * Patch the changed listing into the current page's cache so the card stays
+ * put (in its new state, on the same page) until the user switches tabs or
+ * pages; every other tab and page is refetched. Tab counts are adjusted
+ * locally.
  */
-export function useSetListingStatus(id: number, tab: Tab) {
+export function useSetListingStatus(id: number, tab: Tab, page: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { listingId: number; status: SettableStatus }) =>
       api.setListingStatus(id, v.listingId, v.status),
     onSuccess: (updated) => {
-      qc.setQueryData<ListingsOut>(keys.listings(id, tab), (old) => {
+      qc.setQueryData<ListingsOut>(keys.listings(id, tab, page), (old) => {
         if (!old) return old;
         const prev = old.listings.find((l) => l.listing_id === updated.listing_id);
         const counts = { ...old.counts };
@@ -211,7 +218,9 @@ export function useSetListingStatus(id: number, tab: Tab) {
           }
         }
         return {
+          ...old,
           counts,
+          total: counts[tab],
           listings: old.listings.map((l) =>
             l.listing_id === updated.listing_id ? updated : l,
           ),
@@ -219,7 +228,7 @@ export function useSetListingStatus(id: number, tab: Tab) {
       });
       qc.invalidateQueries({
         queryKey: keys.listingsFor(id),
-        predicate: (q) => q.queryKey[2] !== tab,
+        predicate: (q) => q.queryKey[2] !== tab || q.queryKey[3] !== page,
       });
     },
   });

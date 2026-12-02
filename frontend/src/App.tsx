@@ -1,6 +1,7 @@
 import { Link, Route, Routes } from "react-router-dom";
 import ThemeToggle from "./components/ThemeToggle";
 import CriteriaPage from "./pages/CriteriaPage";
+import ResultsPage from "./pages/ResultsPage";
 import SearchesPage from "./pages/SearchesPage";
 
 function ComingSoon({ title }: { title: string }) {
@@ -26,10 +27,7 @@ export default function App() {
           <Route path="/" element={<SearchesPage />} />
           <Route path="/searches/new" element={<CriteriaPage />} />
           <Route path="/searches/:id/edit" element={<CriteriaPage />} />
-          <Route
-            path="/searches/:id"
-            element={<ComingSoon title="Results" />}
-          />
+          <Route path="/searches/:id" element={<ResultsPage />} />
           <Route path="*" element={<ComingSoon title="Not found" />} />
         </Routes>
       </main>

@@ -123,7 +123,12 @@ export const useSearches = () =>
   useQuery({ queryKey: keys.searches, queryFn: api.listSearches });
 
 export const useSearch = (id: number) =>
-  useQuery({ queryKey: keys.search(id), queryFn: () => api.getSearch(id) });
+  useQuery({
+    queryKey: keys.search(id),
+    queryFn: () => api.getSearch(id),
+    // Poll status while a check runs.
+    refetchInterval: (q) => (q.state.data?.check_running ? 10_000 : false),
+  });
 
 export function useCreateSearch() {
   const qc = useQueryClient();

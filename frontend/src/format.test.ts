@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { formatCommute, formatMoney, scoreColor } from "./format";
+import { checkedLabel, formatCommute, formatMoney, scoreColor } from "./format";
+
+describe("checkedLabel", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  it("is relative to the latest check", () => {
+    expect(
+      checkedLabel("2026-12-01T10:00:00Z", "2026-11-30T10:00:00Z", "2026-12-01T16:00:00Z", now),
+    ).toBe("Last checked 2 h ago · next in 4 h");
+  });
+  it("handles never checked", () => {
+    expect(checkedLabel(null, null, "2026-12-01T16:00:00Z", now)).toBe("Never checked");
+  });
+});
 
 describe("formatMoney", () => {
   it("formats dollars with separators", () => {

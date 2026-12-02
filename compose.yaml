@@ -133,7 +133,8 @@ services:
       - front
       - proxy
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
 networks:
   # web <-> api only.

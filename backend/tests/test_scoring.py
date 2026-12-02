@@ -129,7 +129,7 @@ def test_commute_unavailable_is_missing():
 def test_commute_scored_and_dealbreaker():
     c = make_criteria(commutes=[commute()])
     r = score_listing(make_listing(), c, None, {"Alex → office": 30})
-    assert r.score == 49.0
+    assert r.score == 50.0
     c = make_criteria(commutes=[commute(criterion=dealbreaker(40))])
     assert score_listing(make_listing(), c, None, {"Alex → office": 45}).passed is False
     r = score_listing(make_listing(), c, None, {"Alex → office": None})
@@ -149,7 +149,7 @@ def test_home_type_and_keyword():
     by_key = {i.key: i for i in r.breakdown}
     assert by_key["home_type"].sub_score == 0.0
     assert by_key["keyword:basement"].sub_score == 1.0
-    assert r.score == 49.0
+    assert r.score == 50.0
 
 
 def test_empty_accepted_home_type_skipped():
@@ -250,14 +250,14 @@ def test_price_ignored_has_no_edge():
     c = make_criteria(beds=pref(4, 2, direction=Direction.higher))
     cheap = score_listing(make_listing(price=200_000), c, None, {})
     dear = score_listing(make_listing(price=300_000), c, None, {})
-    assert cheap.score == dear.score == 49.0
+    assert cheap.score == dear.score == 50.0  # fit only, unscaled
     assert _edge(cheap) is None
 
 
 def test_unknown_price_has_no_edge():
     c = _beds_criteria(pref(400_000, 500_000))
     r = score_listing(make_listing(price=None, beds=4), c, None, {})
-    assert r.score == 98.0 and _edge(r) is None
+    assert r.score == 100.0 and _edge(r) is None
 
 
 def test_price_edge_breakdown_item():
@@ -269,3 +269,8 @@ def test_price_edge_breakdown_item():
     )
     assert item.value == 1.5 and item.sub_score is None
     assert item.ignored is False and item.failed is False
+
+
+def test_perfect_home_scores_100_when_price_ignored():
+    c = make_criteria(beds=pref(3, 2, direction=Direction.higher))
+    assert score_listing(make_listing(beds=3), c, None, {}).score == 100.0

@@ -26,6 +26,7 @@ _NUMERIC_FIELDS = (
 
 
 # Equal homes: the cheaper one gets a slight edge on top of the fit.
+# When an edge can apply, the fit is scaled to FIT_SHARE of 100.
 FIT_SHARE = 0.98
 PRICE_EDGE_POINTS = 2.0
 PRICE_EDGE_SPAN = 0.20  # full edge at this fraction under the reference
@@ -227,11 +228,14 @@ def score_listing(
 
     score = None
     if total_weight:
-        # 98 * x / w rather than 0.98 * (100 * x / w): fewer float errors.
-        score = 100 * FIT_SHARE * weighted / total_weight
         edge = price_edge(listing, criteria)
-        if edge is not None:
-            score += edge
+        if edge is None:
+            # No edge can apply (price ignored or unknown): fit alone.
+            score = 100 * weighted / total_weight
+        else:
+            # 98 * x / w rather than 0.98 * (100 * x / w): fewer float
+            # errors.
+            score = 100 * FIT_SHARE * weighted / total_weight + edge
             breakdown.append(
                 BreakdownItem(
                     PRICE_EDGE_KEY,

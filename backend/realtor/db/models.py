@@ -280,3 +280,18 @@ class Job(Base):
     finished_at: Mapped[datetime | None] = mapped_column(TZ)
 
     search: Mapped[Search] = relationship(back_populates="jobs")
+
+
+class AuthSession(Base):
+    """A signed-in browser. Only a SHA-256 hash of the cookie token is kept."""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # created_at of the user.json the session was issued for; a deleted or
+    # re-created account no longer matches, which ends the session.
+    user_created_at: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(TZ, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(TZ, index=True)
+    last_seen: Mapped[datetime] = mapped_column(TZ, default=utcnow)

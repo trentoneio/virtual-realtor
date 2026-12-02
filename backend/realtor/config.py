@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     listing_request_delay_seconds: float = 3.0
     worker_poll_seconds: int = 30
+    # Login (see README). Off by default; turn on before exposing the app.
+    auth_enabled: bool = False
+    auth_dir: str = "/data/auth"
 
 
 @lru_cache

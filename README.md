@@ -137,6 +137,7 @@ The app asks Realtor.com only for **for-sale listings in your locations**. Your 
 - The first check of a new search does not notify you, since every home would be new.
 - A failed or blocked check changes nothing: no statuses are updated and nothing is marked off market. The error is shown in the search header and the check is retried later.
 - Editing your criteria re-scores existing listings straight away. Commute times are cached and only recomputed when a destination or travel mode changes.
+- Changing a search's locations also starts a full sweep of the new area. Homes it adds are not announced as new, and homes that only dropped out because their area was removed are not called off market: they stop being tracked, except favorites and ruled-out homes, which stay as they are.
 
 ## Development
 

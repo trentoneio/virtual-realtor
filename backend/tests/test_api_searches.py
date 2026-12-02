@@ -96,6 +96,31 @@ def test_update_criteria_enqueues_rescore(client, db_session):
     assert len(jobs(db_session, "rescore")) == 1
 
 
+def test_location_change_enqueues_rebaseline_sweep(client, db_session):
+    sid = client.post("/api/searches", json=body()).json()["id"]
+    for j in jobs(db_session):
+        j.status = "done"
+    db_session.get(Search, sid).last_sweep_at = utcnow()
+    db_session.commit()
+
+    other = {"name": "Austin", "criteria": criteria(rush_hour_padding_percent=5)}
+    client.put(f"/api/searches/{sid}", json=other)
+    assert [j.kind for j in jobs(db_session, "sweep")] == ["sweep"]  # create only
+    assert db_session.get(Search, sid).rebaseline_pending is False
+
+    moved = {
+        "name": "Austin",
+        "criteria": criteria(
+            locations=["Round Rock, TX"], rush_hour_padding_percent=5
+        ),
+    }
+    client.put(f"/api/searches/{sid}", json=moved)
+    queued = [j.kind for j in jobs(db_session) if j.status == "queued"]
+    assert "sweep" in queued
+    db_session.expire_all()
+    assert db_session.get(Search, sid).rebaseline_pending is True
+
+
 def test_get_put_delete_unknown_search_404(client):
     assert client.get("/api/searches/99").status_code == 404
     assert client.put("/api/searches/99", json=body()).status_code == 404

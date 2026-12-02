@@ -208,6 +208,9 @@ def _record_failure(
     session.commit()
 
 
+_KEPT_STATUSES = (Status.favorited.value, Status.ruled_out.value)
+
+
 def _mark_off_market(
     rows: dict[int, SearchListing], seen: set[int], now: datetime
 ) -> None:
@@ -215,9 +218,33 @@ def _mark_off_market(
     for listing_id, sl in rows.items():
         if listing_id in seen:
             sl.off_market = False
+            sl.out_of_area = False
             sl.last_sweep_seen_at = now
-        else:
+        elif not sl.out_of_area:
             sl.off_market = True
+
+
+def _rebaseline(
+    session: Session,
+    rows: dict[int, SearchListing],
+    seen: set[int],
+    now: datetime,
+) -> None:
+    """First sweep after a location change.
+
+    A row it did not return may only be outside the new locations, so it
+    is not marked off market: unmarked rows stop being tracked, while
+    favorites and rule-outs are kept as they are and flagged out of area.
+    """
+    for listing_id, sl in rows.items():
+        if listing_id in seen:
+            sl.off_market = False
+            sl.out_of_area = False
+            sl.last_sweep_seen_at = now
+        elif sl.status in _KEPT_STATUSES:
+            sl.out_of_area = True
+        else:
+            session.delete(sl)
 
 
 def _send(notifiers: list[Notifier], summary: Summary, search_id: int) -> None:
@@ -297,8 +324,14 @@ def _apply_check(
         fetched.append((sl, row))
 
     _score_rows(session, criteria, fetched, router, now)
+    rebaseline = bool(search.rebaseline_pending)
     if kind == "sweep":
-        _mark_off_market(rows_by_listing, {row.id for _, row in fetched}, now)
+        seen = {row.id for _, row in fetched}
+        if rebaseline:
+            _rebaseline(session, rows_by_listing, seen, now)
+            search.rebaseline_pending = False
+        else:
+            _mark_off_market(rows_by_listing, seen, now)
 
     new_matches = [
         rows_by_listing[i]
@@ -309,14 +342,15 @@ def _apply_check(
     top_score = max(scores) if scores else None
 
     # The first check would announce everything; its homes are treated as
-    # already announced instead.
+    # already announced instead. After a location change (until the
+    # re-baselining sweep) new homes are likewise added silently.
     first_check = search.last_sweep_at is None
     summary = None
     if not first_check:
         summary = build_summary(
             search.name,
             search_id,
-            len(new_matches),
+            0 if rebaseline else len(new_matches),
             top_score,
             resurfaced,
             favorite_drops,
@@ -324,7 +358,7 @@ def _apply_check(
         )
         if summary is not None:
             _send(notifiers, summary, search_id)
-    if first_check or summary is not None:
+    if first_check or rebaseline or summary is not None:
         for sl in new_matches:
             sl.notified = True
 

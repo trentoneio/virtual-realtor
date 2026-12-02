@@ -134,12 +134,20 @@ def update_search(
     new_criteria = body.criteria.model_dump(mode="json")
     old_criteria = Criteria.model_validate(search.criteria).model_dump(mode="json")
     changed = new_criteria != old_criteria
+    moved = new_criteria["locations"] != old_criteria["locations"]
     for field, value in body.model_dump(exclude={"criteria"}).items():
         setattr(search, field, value)
     search.criteria = new_criteria
+    if moved and search.last_sweep_at is not None:
+        # Fetch the new area without announcing it or calling the
+        # removed area's homes off market.
+        search.rebaseline_pending = True
     session.commit()
     if changed:
+        # Rescore first so scores update before the slower fetch.
         enqueue(session, search.id, "rescore")
+    if moved:
+        enqueue(session, search.id, "sweep")
     return _out(session, search)
 
 

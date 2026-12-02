@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     select,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -71,6 +72,10 @@ class Search(Base):
     last_sweep_at: Mapped[datetime | None] = mapped_column(TZ)
     last_error: Mapped[str | None] = mapped_column(Text)
     last_error_at: Mapped[datetime | None] = mapped_column(TZ)
+    # Locations changed: the next sweep re-baselines (see services.check).
+    rebaseline_pending: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     created_at: Mapped[datetime] = mapped_column(TZ, default=utcnow)
 
     search_listings: Mapped[list["SearchListing"]] = relationship(
@@ -193,6 +198,11 @@ class SearchListing(Base):
     price_drop_at: Mapped[datetime | None] = mapped_column(TZ)
     resurfaced: Mapped[bool] = mapped_column(Boolean, default=False)
     off_market: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Kept favorite/rule-out whose location was removed from the search:
+    # sweeps no longer return it, which must not mean off market.
+    out_of_area: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     passed: Mapped[bool] = mapped_column(Boolean, default=False)
     score: Mapped[float | None] = mapped_column(Float)
     breakdown: Mapped[list[Any]] = mapped_column(JSONB, default=list)

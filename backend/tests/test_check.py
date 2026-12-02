@@ -268,6 +268,97 @@ def test_sweep_marks_missing_off_market_and_back(db_session):
     assert b.last_sweep_seen_at == T2
 
 
+def _rebaseline_setup(db_session):
+    """Swept search with a seen, a favorited and a ruled-out home."""
+    search = make_search(db_session)
+    source = FakeSource(
+        [make_listing("seen"), make_listing("fav"), make_listing("out")]
+    )
+    check(db_session, search, "sweep", source, FakeRouter())
+    row_for(db_session, search, "seen").status = Status.seen.value
+    row_for(db_session, search, "fav").status = Status.favorited.value
+    row_for(db_session, search, "out").status = Status.ruled_out.value
+    search.rebaseline_pending = True  # locations were edited
+    db_session.commit()
+    return search, source
+
+
+def test_rebaseline_sweep_adds_new_area_silently(db_session):
+    search, source = _rebaseline_setup(db_session)
+    notifier = FakeNotifier()
+    source.listings = [make_listing("seen"), make_listing("new-area")]
+
+    result = check(
+        db_session, search, "sweep", source, FakeRouter(), [notifier], T1
+    )
+
+    assert notifier.sent == []
+    assert result.notified is False
+    new = row_for(db_session, search, "new-area")
+    assert new.status == Status.new.value and new.notified is True
+    db_session.refresh(search)
+    assert search.rebaseline_pending is False
+
+
+def test_rebaseline_sweep_drops_removed_area_rows(db_session):
+    search, source = _rebaseline_setup(db_session)
+    source.listings = [make_listing("new-area")]
+
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    # Unmarked homes from the removed area stop being tracked ...
+    assert row_for(db_session, search, "seen") is None
+    # ... while the user's favorites and rule-outs are kept as they were.
+    fav = row_for(db_session, search, "fav")
+    out = row_for(db_session, search, "out")
+    assert fav.status == Status.favorited.value and fav.off_market is False
+    assert out.status == Status.ruled_out.value and out.off_market is False
+
+    # Later sweeps do not call the removed area's homes off market either.
+    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
+    db_session.expire_all()
+    assert row_for(db_session, search, "fav").off_market is False
+    assert row_for(db_session, search, "out").off_market is False
+
+
+def test_kept_row_seen_again_can_go_off_market(db_session):
+    search, source = _rebaseline_setup(db_session)
+    source.listings = [make_listing("new-area")]
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    # The area is added back: the favorite is tracked normally again.
+    source.listings = [make_listing("new-area"), make_listing("fav")]
+    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
+    source.listings = [make_listing("new-area")]
+    later = T2 + timedelta(days=1)
+    check(db_session, search, "sweep", source, FakeRouter(), now=later)
+    assert row_for(db_session, search, "fav").off_market is True
+
+
+def test_quick_check_before_rebaseline_is_silent(db_session):
+    search, source = _rebaseline_setup(db_session)
+    notifier = FakeNotifier()
+    source.listings = [make_listing("new-area")]
+
+    check(db_session, search, "quick", source, FakeRouter(), [notifier], T1)
+
+    assert notifier.sent == []
+    assert row_for(db_session, search, "new-area").notified is True
+    assert row_for(db_session, search, "seen") is not None  # quick: no removal
+    db_session.refresh(search)
+    assert search.rebaseline_pending is True  # the sweep still re-baselines
+
+
+def test_rebaseline_still_reports_favorite_drop(db_session):
+    search, source = _rebaseline_setup(db_session)
+    notifier = FakeNotifier()
+    source.listings = [make_listing("fav", price=390_000), make_listing("x")]
+
+    check(db_session, search, "sweep", source, FakeRouter(), [notifier], T1)
+
+    assert [s.message for s in notifier.sent] == ["1 price drop on your shortlist"]
+
+
 def test_quick_check_never_marks_off_market(db_session):
     search = make_search(db_session)
     source = FakeSource([make_listing("a"), make_listing("b")])

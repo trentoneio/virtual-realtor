@@ -1,3 +1,166 @@
 # Virtual Realtor
 
-A self-hosted US home-search app: it pulls for-sale listings, filters them locally against your criteria and commute needs, and notifies you of new matches. Runs on a Raspberry Pi with Docker. Setup instructions are coming.
+A self-hosted home-search assistant for US buyers. You fill in a realtor-style intake form (budget, commutes, home type, must-have features) and say how much each thing matters. Virtual Realtor pulls for-sale listings, scores every home from 0 to 100 against your priorities, shows them ranked on a map and list, keeps re-checking on a schedule, and sends you a push notification when something new matches.
+
+It runs on a Raspberry Pi (or any Docker host) on your home network. Everything is free to run: no paid API and no credit card.
+
+<!-- Screenshot: add docs/images/results-page.png and link it here. -->
+*Screenshot placeholder: the results page with the map on the left and ranked listing cards on the right.*
+
+## What it does
+
+- **Intake form** covering price, estimated monthly payment, home type, beds, baths, square footage, lot size, year built, stories, parking, HOA, commutes and must-have keywords.
+- **Every criterion is your call:** ignore it, make it a dealbreaker, or make it a weighted preference (importance 1 to 5).
+- **Transparent scores:** each home has a 0 to 100 score with a per-criterion breakdown, so you can see why it ranked where it did.
+- **Commutes** for one or two buyers: any number of destinations, each by car, bike or walking, with optional rush-hour padding.
+- **Tracking:** new, seen, favorited (shortlist), ruled out and off market. Price drops are tracked, and a home you ruled out resurfaces if its price falls past your threshold.
+- **Notifications** by [ntfy](https://ntfy.sh) push, or optionally email, when a check finds something new.
+- **Dark theme** by default with a light toggle, and a layout that works on a phone.
+
+## Architecture
+
+Four services, run by Docker Compose:
+
+| Service  | What it is |
+|----------|------------|
+| `db`     | PostgreSQL 17. Data is stored under `./data/postgres`. |
+| `api`    | FastAPI JSON API: searches and criteria, listings with scores, statuses, "Check now". It never scrapes or routes itself. Runs database migrations on start. |
+| `worker` | Same image as `api` with a different entrypoint. Runs the scheduler and the check pipeline: fetch listings, filter, compute commutes, score, update statuses, notify. Picks up jobs from a table in Postgres. |
+| `web`    | React app built to static files and served by nginx, which also proxies `/api` to the API. This is the only published port (default 8095). |
+
+Listings come from [HomeHarvest](https://github.com/Bunsly/HomeHarvest) (which reads Realtor.com). Routing and address lookup use the hosted [OpenRouteService](https://openrouteservice.org) (ORS) free tier. The listing source, routing provider and notifier are separate interfaces so they can be swapped later.
+
+## Setup
+
+You need Docker with the Compose plugin. All images support arm64, so a Raspberry Pi works.
+
+1. **Clone the repository.**
+
+   ```sh
+   git clone <this repository's URL> virtual-realtor
+   cd virtual-realtor
+   ```
+
+2. **Create your config file.**
+
+   ```sh
+   cp .env.example .env
+   ```
+
+   `.env` is git-ignored. Edit it as described below.
+
+3. **Set a database password.** Change `POSTGRES_PASSWORD` in `.env`. The database is not published outside Docker, but pick something non-default anyway. Set it before the first start: the password is baked into the database volume the first time it is created.
+
+4. **Get a free OpenRouteService key.** Sign up at <https://openrouteservice.org> (no credit card), create a token, and put it in `.env` as `ORS_API_KEY`. It is used to look up commute destination addresses (geocoding) and to estimate drive, bike and walk times. Without a key the app still works for everything except commutes.
+
+5. **Choose a notification topic (optional).** Notifications use ntfy. Install the ntfy app on your phone ([Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy), [iOS](https://apps.apple.com/app/ntfy/id1625396347)), then subscribe to a topic name of your choosing. Make the name unguessable (for example `homes-k3v9x2qa7m`), because anyone who knows a topic on the public server can read it. Enter the same topic on your search's notification settings in the app. To use your own ntfy server, set `NTFY_SERVER` in `.env`.
+
+6. **Set up email (optional).** To get email instead of, or as well as, push, fill in `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`, then enter a recipient on the search.
+
+7. **Set the link address.** `APP_BASE_URL` is used for links inside notifications. Set it to how your phone reaches the app, for example `http://192.168.1.50:8095`.
+
+8. **Start it.**
+
+   ```sh
+   docker compose up -d --build
+   ```
+
+   The first build takes a few minutes on a Pi.
+
+9. **Open `http://<pi-ip>:8095`** from any device on your network, create a search, and the first full check starts automatically.
+
+The app has no login, so keep it on your home network and do not expose the port to the internet.
+
+### Configuration reference
+
+All settings live in `.env`.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `POSTGRES_PASSWORD` | `realtor` | Database password. Change it. |
+| `PORT` | `8095` | Port the web UI is published on. |
+| `APP_BASE_URL` | `http://localhost:8095` | Base URL used for links in notifications. |
+| `ORS_API_KEY` | empty | OpenRouteService key for geocoding and commute times. |
+| `ORS_BASE_URL` | `https://api.openrouteservice.org` | ORS endpoint (change only for a self-hosted ORS). |
+| `NTFY_SERVER` | `https://ntfy.sh` | ntfy server for push notifications. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | empty (port 587) | Optional email notifications. |
+| `LISTING_REQUEST_DELAY_SECONDS` | `3.0` | Pause between listing requests. |
+| `WORKER_POLL_SECONDS` | `30` | How often the worker looks for due jobs. |
+
+`DATABASE_URL` is set for you by `compose.yaml`. Set it yourself only when running the backend outside Compose.
+
+### Updating and backups
+
+```sh
+git pull
+docker compose up -d --build
+```
+
+Migrations run automatically. Your data is in `./data/`; back that directory up to keep your searches and statuses.
+
+## How scoring works
+
+Each criterion on the intake form has one of three modes:
+
+- **Ignore:** not used.
+- **Dealbreaker:** a hard limit. Homes that fail it are dropped.
+- **Preference:** worth points, weighted by an importance from 1 to 5.
+
+Numeric criteria take two values, **ideal** and **still OK**:
+
+- As a dealbreaker, the *still OK* value is the hard limit.
+- As a preference, a home earns full points at the *ideal* value, falling in a straight line to zero at the *still OK* value (and zero beyond it).
+
+A home's score is the importance-weighted average of its preference points, scaled to 0 to 100. Open a card to see the breakdown bars for each criterion.
+
+### Missing data is never hidden
+
+Listings are often incomplete, and the app never quietly drops a home for that:
+
+- **A dealbreaker value is missing:** the home is kept and shows "Couldn't verify dealbreaker: *criterion*".
+- **A preference value is missing:** that criterion is left out of the score as if it did not exist, and the card says "*criterion* not listed, ignored in this score".
+- **No preference has data:** the home is unscored and sorted last.
+
+### Estimates are labelled
+
+- Monthly payment is always shown as an estimate ("est."). It is built from your down payment, interest rate, loan term, property tax (the listing's figure if it has one, otherwise your rate), insurance, PMI when the down payment is under 20%, and the listing's HOA.
+- Commute times are estimates from ORS and are shown with `~` (for example `~24 min`). When rush-hour padding is applied to a drive time it is shown as `~31 min*`, and the `*` means "est., includes rush-hour padding". ORS does not model live or time-of-day traffic.
+
+## Checks and schedule
+
+The app asks Realtor.com only for **for-sale listings in your locations**. Your criteria are never sent; all filtering happens locally on your own machine.
+
+- **Quick check:** fetches only listings added or updated since the last check. Default: every 4 hours (minimum 1 hour).
+- **Full sweep:** fetches every for-sale listing in the area, and is the only check that can mark a listing off market. Default: once every 24 hours (minimum 24 hours).
+- **Check now:** runs a check immediately (a full sweep the first time, a quick check afterwards).
+- The first check of a new search does not notify you, since every home would be new.
+- A failed or blocked check changes nothing: no statuses are updated and nothing is marked off market. The error is shown in the search header and the check is retried later.
+- Editing your criteria re-scores existing listings straight away. Commute times are cached and only recomputed when a destination or travel mode changes.
+
+## Development
+
+Backend (Python 3.11 or newer):
+
+```sh
+scripts/test-db.sh                    # start the throwaway test Postgres on 127.0.0.1:55432
+cd backend
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e '.[dev]'
+python -m pytest -q
+```
+
+Run pytest as `python -m pytest` (a bare `pytest` may not find the test package). Tests never touch the network; HomeHarvest and ORS are faked.
+
+Frontend: there is no need for Node on the host. `scripts/npm.sh` runs npm in a Docker container.
+
+```sh
+scripts/npm.sh install
+scripts/npm.sh run test -- --run
+scripts/npm.sh run build
+scripts/npm.sh run dev               # dev server on port 5173
+```
+
+## Personal use
+
+This project scrapes Realtor.com through HomeHarvest for personal, non-commercial use. Respect the site's terms of service, keep check intervals modest, and don't redistribute the data.

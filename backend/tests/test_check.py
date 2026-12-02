@@ -306,6 +306,23 @@ def test_quick_checks_never_count_as_misses(db_session):
     assert (b.off_market, b.missed_sweeps) == (False, 1)
 
 
+def test_quick_check_sighting_clears_off_market(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+    source.listings = [make_listing("a")]
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
+    assert row_for(db_session, search, "b").off_market is True
+
+    source.listings = [make_listing("b")]
+    later = T2 + timedelta(hours=4)
+    check(db_session, search, "quick", source, FakeRouter(), now=later)
+
+    b = row_for(db_session, search, "b")
+    assert (b.off_market, b.missed_sweeps) == (False, 0)
+
+
 def test_quick_check_sighting_resets_misses(db_session):
     search = make_search(db_session)
     source = FakeSource([make_listing("a"), make_listing("b")])

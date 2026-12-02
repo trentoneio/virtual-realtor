@@ -362,7 +362,9 @@ def _apply_check(
                 favorite_drops += 1
         if listing.price is not None:  # keep the last known price
             sl.last_price = listing.price
-        sl.missed_sweeps = 0  # seen by any check, quick or sweep
+        # Seen by a check, quick or sweep: on the market again.
+        sl.missed_sweeps = 0
+        sl.off_market = False
         fetched.append((sl, row))
 
     _score_rows(session, criteria, fetched, router, now)

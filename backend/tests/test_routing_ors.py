@@ -47,6 +47,21 @@ def test_geocode_parses_lon_lat_order(provider):
 
 
 @respx.mock
+def test_geocode_null_properties_has_empty_label(provider):
+    respx.get(f"{BASE}/geocode/search").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "features": [
+                    {"geometry": {"coordinates": [-122.4, 37.7]}, "properties": None}
+                ]
+            },
+        )
+    )
+    assert provider.geocode("1 Main St") == GeoPoint(37.7, -122.4, "")
+
+
+@respx.mock
 def test_geocode_no_match_returns_none(provider):
     respx.get(f"{BASE}/geocode/search").mock(
         return_value=httpx.Response(200, json={"features": []})

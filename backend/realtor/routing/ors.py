@@ -75,7 +75,7 @@ class OrsProvider:
             if not features:
                 return None
             lon, lat = features[0]["geometry"]["coordinates"][:2]
-            label = features[0].get("properties", {}).get("label", "")
+            label = (features[0].get("properties") or {}).get("label") or ""
             return GeoPoint(lat=lat, lon=lon, label=label)
         except (KeyError, TypeError, ValueError) as exc:
             raise RoutingError("ORS geocode response malformed") from exc

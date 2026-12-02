@@ -194,7 +194,7 @@ function SetupForm() {
         />
         <p className="muted auth-hint">
           At least {MIN_PASSWORD} characters. There is no in-app password
-          change; the README explains how to reset it.
+          change; USAGE.md explains how to reset it.
         </p>
         <Field
           label="Confirm password"

@@ -1,4 +1,5 @@
 import { Link, Route, Routes } from "react-router-dom";
+import { AuthGate, SignOutButton } from "./auth";
 import ThemeToggle from "./components/ThemeToggle";
 import CriteriaPage from "./pages/CriteriaPage";
 import ResultsPage from "./pages/ResultsPage";
@@ -20,16 +21,21 @@ export default function App() {
         <Link to="/" className="brand">
           Virtual Realtor
         </Link>
-        <ThemeToggle />
+        <div className="header-actions">
+          <ThemeToggle />
+          <SignOutButton />
+        </div>
       </header>
       <main>
-        <Routes>
-          <Route path="/" element={<SearchesPage />} />
-          <Route path="/searches/new" element={<CriteriaPage />} />
-          <Route path="/searches/:id/edit" element={<CriteriaPage />} />
-          <Route path="/searches/:id" element={<ResultsPage />} />
-          <Route path="*" element={<ComingSoon title="Not found" />} />
-        </Routes>
+        <AuthGate>
+          <Routes>
+            <Route path="/" element={<SearchesPage />} />
+            <Route path="/searches/new" element={<CriteriaPage />} />
+            <Route path="/searches/:id/edit" element={<CriteriaPage />} />
+            <Route path="/searches/:id" element={<ResultsPage />} />
+            <Route path="*" element={<ComingSoon title="Not found" />} />
+          </Routes>
+        </AuthGate>
       </main>
     </>
   );

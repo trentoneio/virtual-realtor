@@ -445,3 +445,49 @@ input[type="number"] {
     overflow: visible;
   }
 }
+
+/* Header buttons and sign-in pages */
+.header-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.auth-page {
+  max-width: 24rem;
+  padding-top: 2rem;
+}
+
+.auth-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.auth-card h1 {
+  font-size: 1.3rem;
+  margin: 0;
+}
+
+.auth-card p {
+  margin: 0;
+}
+
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.auth-field input {
+  /* 16px stops phones zooming into the field. */
+  font-size: 1rem;
+  padding: 0.5rem 0.6rem;
+}
+
+.auth-hint {
+  font-size: 0.85rem;
+}
+
+.auth-card .btn {
+  padding: 0.55rem 0.8rem;
+}

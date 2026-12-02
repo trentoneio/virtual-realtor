@@ -1,6 +1,6 @@
 """Postgres-backed job queue shared by the API and the worker."""
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from realtor.db.models import Job, utcnow
@@ -58,3 +58,14 @@ def running_job(session: Session, search_id: int) -> Job | None:
         .order_by(Job.started_at)
         .limit(1)
     )
+
+
+def fail_stale_running(session: Session, reason: str) -> int:
+    """Fail every running job (call at worker start: none can be live)."""
+    result = session.execute(
+        update(Job)
+        .where(Job.status == "running")
+        .values(status="failed", error=reason, finished_at=utcnow())
+    )
+    session.commit()
+    return result.rowcount

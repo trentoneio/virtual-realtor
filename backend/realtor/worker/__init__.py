@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from realtor.config import Settings
-from realtor.db.jobs import claim_next, enqueue, finish
+from realtor.db.jobs import claim_next, enqueue, fail_stale_running, finish
 from realtor.db.models import Job, Search, utcnow
 from realtor.domain.schedule import due_check
 from realtor.notify.summary import notifiers_for
@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 MAX_ERROR_CHARS = 500
 CHECK_KINDS = ("quick", "sweep")
+STALE_JOB_ERROR = "Worker restarted before the job finished"
 
 SessionFactory = Callable[[], Session]
 
@@ -104,10 +105,22 @@ def tick(
     except Exception as exc:
         error = _error_text(exc)
         logger.warning("job %s (%s) failed: %s", job.id, job.kind, error)
-    # Fresh session so a rolled-back check cannot lose the job record.
-    with session_factory() as session:
-        finish(session, session.get_one(Job, job.id), error)
+    _finish_job(session_factory, job.id, error)
     return True
+
+
+def _finish_job(
+    session_factory: SessionFactory, job_id: int, error: str | None
+) -> None:
+    # Fresh session so a rolled-back check cannot lose the job record;
+    # retry once on another fresh session if bookkeeping itself fails.
+    for attempt in (1, 2):
+        try:
+            with session_factory() as session:
+                finish(session, session.get_one(Job, job_id), error)
+            return
+        except Exception:
+            logger.exception("could not finish job %s (attempt %s)", job_id, attempt)
 
 
 def run_loop(
@@ -118,6 +131,10 @@ def run_loop(
     stop: threading.Event,
 ) -> None:
     """Tick until stop is set; sleep when idle. A running job finishes first."""
+    with session_factory() as session:
+        stale = fail_stale_running(session, STALE_JOB_ERROR)
+    if stale:
+        logger.warning("failed %s job(s) left running by a previous worker", stale)
     while not stop.is_set():
         try:
             ran = tick(session_factory, source, router, settings, utcnow())

@@ -169,3 +169,41 @@ def test_failed_check_backs_off_one_quick_interval(db_engine, db_session):
     assert tick(f, source, FakeRouter(), settings(), later) is True
     statuses = [(j.search_id, j.status) for j in jobs(db_session)]
     assert statuses == [(search.id, "failed"), (search.id, "done")]
+
+
+def test_stale_running_jobs_failed_on_start(db_engine, db_session):
+    search = make_search(db_session, last_quick_at=NOW, last_sweep_at=NOW)
+    db_session.add(Job(search_id=search.id, kind="sweep", status="running"))
+    db_session.commit()
+    stop = threading.Event()
+    stop.set()  # loop body never runs; only startup recovery does
+
+    run_loop(factory(db_engine), FakeSource(), FakeRouter(), settings(), stop)
+
+    [job] = jobs(db_session)
+    assert job.status == "failed"
+    assert job.error == "Worker restarted before the job finished"
+    assert job.finished_at is not None
+
+
+def test_finish_retried_once_on_fresh_session(db_engine, db_session, monkeypatch):
+    import realtor.worker as worker
+
+    make_search(db_session)
+    real_finish = worker.finish
+    calls = []
+
+    def flaky_finish(session, job, error):
+        calls.append(job.id)
+        if len(calls) == 1:
+            raise RuntimeError("connection lost")
+        real_finish(session, job, error)
+
+    monkeypatch.setattr(worker, "finish", flaky_finish)
+
+    source = FakeSource([make_listing()])
+    tick(factory(db_engine), source, FakeRouter(), settings(), NOW)
+
+    assert len(calls) == 2
+    [job] = jobs(db_session)
+    assert job.status == "done"

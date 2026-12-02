@@ -187,6 +187,8 @@ class SearchListing(Base):
     )
     status: Mapped[str] = mapped_column(String, default=Status.new.value)
     baseline_price: Mapped[int | None] = mapped_column(BigInteger)
+    # Price this search last saw; drops are detected per search against it.
+    last_price: Mapped[int | None] = mapped_column(BigInteger)
     price_drop_amount: Mapped[int | None] = mapped_column(BigInteger)
     price_drop_at: Mapped[datetime | None] = mapped_column(TZ)
     resurfaced: Mapped[bool] = mapped_column(Boolean, default=False)

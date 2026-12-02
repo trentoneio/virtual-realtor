@@ -263,7 +263,9 @@ def run_check(
 
     unique = {listing.source_id: listing for listing in listings}
     for listing in unique.values():
-        row, previous = ListingRow.upsert(session, listing, now)
+        # upsert's previous price is global; drops are tracked per search
+        # against the row's last_price instead.
+        row, _ = ListingRow.upsert(session, listing, now)
         sl = rows_by_listing.get(row.id)
         if sl is None:
             sl = SearchListing(
@@ -285,13 +287,18 @@ def run_check(
         else:
             tracking = sl.tracking()
             event = apply_price(
-                tracking, previous, listing.price, search.price_drop_threshold, now
+                tracking,
+                sl.last_price,
+                listing.price,
+                search.price_drop_threshold,
+                now,
             )
             sl.apply_tracking(tracking)
             if event is not None and event.kind == "resurfaced":
                 resurfaced += 1
             elif event is not None and event.kind == "favorite_drop":
                 favorite_drops += 1
+        sl.last_price = listing.price
         fetched.append((sl, row))
 
     _score_rows(session, criteria, fetched, router, now)

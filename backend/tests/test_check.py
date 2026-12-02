@@ -453,3 +453,30 @@ def test_rescore_computes_only_missing_commutes(db_session):
         {"label": COMMUTE, "minutes": 25.0, "estimated": True, "padded": True},
         {"label": "Sam → school", "minutes": 30.0, "estimated": True, "padded": False},
     ]
+
+
+def test_price_drop_seen_by_each_search(db_session):
+    north = Search(name="North", criteria=make_criteria(), price_drop_threshold=10_000)
+    south = Search(name="South", criteria=make_criteria())
+    db_session.add_all([north, south])
+    db_session.commit()
+    source = FakeSource([make_listing("a")])
+    check(db_session, north, "sweep", source, FakeRouter())
+    check(db_session, south, "sweep", source, FakeRouter())
+    ruled_out = row_for(db_session, north, "a")
+    ruled_out.status = Status.ruled_out.value
+    ruled_out.baseline_price = 400_000
+    row_for(db_session, south, "a").status = Status.favorited.value
+    db_session.commit()
+
+    source.listings = [make_listing("a", price=385_000)]
+    north_result = check(db_session, north, "quick", source, FakeRouter(), now=T1)
+    south_result = check(
+        db_session, south, "quick", source, FakeRouter(), now=T1
+    )
+
+    assert north_result.resurfaced == 1
+    assert south_result.favorite_drops == 1
+    south_row = row_for(db_session, south, "a")
+    assert south_row.price_drop_amount == 15_000
+    assert south_row.last_price == 385_000

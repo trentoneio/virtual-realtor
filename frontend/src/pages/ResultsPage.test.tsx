@@ -274,6 +274,26 @@ describe("ResultsPage", () => {
       expect(calls).toContain("GET /api/searches/1/listings?tab=all&page=1&page_size=10");
     });
 
+    it("keeps the page count while the next page loads", async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (path: string, init?: RequestInit) => {
+          if (path.includes("page=2&")) await gate;
+          return fakeFetch(path, init);
+        }),
+      );
+      renderPage();
+      fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+      // Loading: the pager stays, with the known page count.
+      expect(await screen.findByText("Page 2 of 3")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Prev" })).toBeEnabled();
+      release();
+      expect(await screen.findByText("11 Main St")).toBeInTheDocument();
+      expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+    });
+
     it("hides the pager when everything fits on one page", async () => {
       master = [listing(1, "new")];
       renderPage();

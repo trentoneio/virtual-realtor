@@ -57,10 +57,18 @@ export default function ResultsPage() {
 
   // The API clamps a page past the end (e.g. after a check shrank the
   // list) to the last page; follow it so the cache keys line up.
-  const servedPage = listings.data?.page;
+  // Only follow a settled answer, so a refetch in flight cannot bounce it.
+  const servedPage = listings.isFetching ? undefined : listings.data?.page;
   useEffect(() => {
     if (servedPage !== undefined && servedPage !== page) setPage(servedPage);
   }, [servedPage, page]);
+
+  // The tab's last known size, so the pager stays put while a page loads.
+  const [known, setKnown] = useState<{ tab: Tab; total: number } | null>(null);
+  const servedTotal = listings.data?.total;
+  useEffect(() => {
+    if (servedTotal !== undefined) setKnown({ tab, total: servedTotal });
+  }, [servedTotal, tab]);
 
   if (search.isPending) return <div className="page muted">Loading…</div>;
   if (search.error) return <div className="page error">{search.error.message}</div>;
@@ -69,7 +77,8 @@ export default function ResultsPage() {
   const counts = listings.data?.counts;
   const running = s.check_running || checkNow.isPending;
   const padded = rows.some((l) => l.commutes.some((c) => c.padded));
-  const total = listings.data?.total ?? 0;
+  const total =
+    listings.data?.total ?? (known?.tab === tab ? known.total : 0);
   const pageSize = listings.data?.page_size ?? PAGE_SIZE;
   const pages = Math.max(page, Math.ceil(total / pageSize));
   const goTo = (p: number) => {

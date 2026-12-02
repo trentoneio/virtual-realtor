@@ -142,7 +142,7 @@ def _checks(
     for kw in criteria.keywords:
         satisfied = (kw.keyword.lower() in description) if description else None
         yield _binary_check(
-            f"keyword:{kw.keyword}", f'Keyword "{kw.keyword}"', kw.mode, kw.importance, satisfied
+            f"keyword:{kw.keyword}", f"Feature: {kw.keyword}", kw.mode, kw.importance, satisfied
         )
 
 

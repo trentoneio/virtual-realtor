@@ -171,7 +171,7 @@ def test_notes_in_breakdown_order_and_deduplicated():
     assert r.notes == [
         "⚠ Bedrooms not listed: ignored in this score",
         "⚠ Square footage not listed: ignored in this score",
-        '⚠ Keyword "basement" not listed: ignored in this score',
+        '⚠ Feature: basement not listed: ignored in this score',
     ]
 
 

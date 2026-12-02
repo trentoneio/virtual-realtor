@@ -1,6 +1,7 @@
 """Login endpoints and the guard that closes /api when login is on."""
 
 import hashlib
+import ipaddress
 import logging
 import secrets
 import sys
@@ -15,7 +16,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from realtor.api.routes_searches import get_session
-from realtor.auth.lockout import Blocked, Lockout
+from realtor.auth.lockout import LOCK_FAILURES, Blocked, Lockout
 from realtor.auth.store import User, UserExists, UserStore, verify_password
 from realtor.db.models import AuthSession, utcnow
 
@@ -28,7 +29,13 @@ if not log.handlers:
     log.addHandler(_h)
     log.setLevel(logging.INFO)
 
+# Over HTTPS the cookie gets the __Host- prefix (browser-enforced: Secure,
+# Path=/, no Domain); plain-HTTP LAN visits use the bare name.
 COOKIE = "vr_session"
+SECURE_COOKIE = "__Host-vr_session"
+# At most this many argon2 computations at once; more are turned away so a
+# flood of sign-ins can't exhaust the Pi's CPU and memory.
+HASH_SLOTS = threading.BoundedSemaphore(2)
 SESSION_DAYS = 30
 SESSION_SECONDS = SESSION_DAYS * 24 * 60 * 60
 LAST_SEEN_EVERY = timedelta(minutes=5)
@@ -45,6 +52,8 @@ NOT_SIGNED_IN = "Sign in to continue."
 WRONG_LOGIN = "Wrong username or password."
 WRONG_CODE = "That setup code is wrong. Check `docker logs realtor-api` on the Pi."
 CSRF_REFUSED = "Request refused: missing X-Requested-With header."
+BUSY = "Too many sign-in attempts right now — try again shortly."
+TUNNEL_WITHOUT_LOGIN = "Login is off. Set AUTH_ENABLED=true before using the domain."
 
 
 class AuthState:
@@ -94,13 +103,38 @@ TUNNEL_HEADER = "x-realtor-tunnel"
 def client_ip(request: Request) -> str:
     """Cloudflare's visitor address for tunnel traffic, else nginx's peer."""
     headers = [request.headers.get("x-real-ip", "")]
-    if request.headers.get(TUNNEL_HEADER) == "1":
+    if _is_tunnel(request):
         headers.insert(0, request.headers.get("cf-connecting-ip", ""))
     for value in headers:
         value = value.strip()
         if value:
-            return value[:64]
-    return request.client.host if request.client else "unknown"
+            return _client_key(value[:64])
+    return _client_key(request.client.host) if request.client else "unknown"
+
+
+def _client_key(addr: str) -> str:
+    """IPv6 clients are keyed by their /64 (one home or host gets many)."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return addr
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+def _is_tunnel(request: Request) -> bool:
+    return request.headers.get(TUNNEL_HEADER) == "1"
+
+
+def _token(request: Request) -> str | None:
+    return request.cookies.get(SECURE_COOKIE) or request.cookies.get(COOKIE)
+
+
+def _https(request: Request) -> bool:
+    return request.headers.get("x-forwarded-proto", "").lower() == "https"
 
 
 def _state(request: Request) -> AuthState:
@@ -109,7 +143,7 @@ def _state(request: Request) -> AuthState:
 
 def current_user(request: Request, session: Session) -> User | None:
     """The user if the request carries a live session for the current account."""
-    token = request.cookies.get(COOKIE)
+    token = _token(request)
     if not token:
         return None
     user = _state(request).store.load()
@@ -144,6 +178,9 @@ def guard(request: Request, session: Session = Depends(get_session)) -> None:
     """App-wide dependency: with login on, /api needs a session."""
     auth = _state(request)
     if not auth.enabled:
+        # Fail closed: an open app must not be served to the internet.
+        if _is_tunnel(request) and request.scope["path"] != "/healthz":
+            raise HTTPException(403, TUNNEL_WITHOUT_LOGIN)
         return
     if not _csrf_ok(request):
         raise HTTPException(403, CSRF_REFUSED)
@@ -158,6 +195,14 @@ def _require_enabled(request: Request) -> AuthState:
     if not auth.enabled:
         raise HTTPException(404, "Login is turned off.")
     return auth
+
+
+def _log_failure(what: str, ip: str, failures: int) -> None:
+    """Log a failed guess by address only (never the username or secret)."""
+    if failures >= LOCK_FAILURES:
+        log.warning("%s; sign-in locked for 15 minutes: %s", what, ip)
+    else:
+        log.warning("%s from %s (%d in a row)", what, ip, failures)
 
 
 def _blocked_response(exc: Blocked) -> JSONResponse:
@@ -184,9 +229,9 @@ def _start_session(
         )
     )
     session.commit()
-    https = request.headers.get("x-forwarded-proto", "").lower() == "https"
+    https = _https(request)
     response.set_cookie(
-        COOKIE,
+        SECURE_COOKIE if https else COOKIE,
         token,
         max_age=SESSION_SECONDS,
         path="/",
@@ -263,9 +308,14 @@ def setup(
         return _blocked_response(exc)
     if auth.store.load() is not None:
         raise HTTPException(409, "A login already exists. Sign in instead.")
+    try:
+        failures = auth.lockout.reserve(ip)
+    except Blocked as exc:
+        return _blocked_response(exc)
     if not auth.take_setup_code(body.code):
-        auth.lockout.failure(ip)
+        _log_failure("Wrong setup code", ip, failures)
         raise HTTPException(403, WRONG_CODE)
+    auth.lockout.success(ip)
     username = body.username.strip()
     if not username or len(username) > 64 or not username.isprintable():
         raise HTTPException(400, "Pick a username of 1–64 ordinary characters.")
@@ -275,12 +325,15 @@ def setup(
         )
     if body.password != body.confirm:
         raise HTTPException(400, "The two passwords don't match.")
+    if not HASH_SLOTS.acquire(blocking=False):
+        raise HTTPException(429, BUSY)
     try:
         user = auth.store.create(username, body.password)
     except UserExists:
         raise HTTPException(409, "A login already exists. Sign in instead.")
+    finally:
+        HASH_SLOTS.release()
     auth.clear_setup_code()
-    auth.lockout.success(ip)
     log.warning("Virtual Realtor login created for %r", username)
     _start_session(request, response, session, user)
     return UserOut(username=user.username)
@@ -302,8 +355,18 @@ def login(
     user = auth.store.load()
     if user is None:
         raise HTTPException(409, "Create your login first.")
-    if not verify_password(user, body.username.strip(), body.password):
-        auth.lockout.failure(ip)
+    if not HASH_SLOTS.acquire(blocking=False):
+        raise HTTPException(429, BUSY)
+    try:
+        try:
+            failures = auth.lockout.reserve(ip)
+        except Blocked as exc:
+            return _blocked_response(exc)
+        ok = verify_password(user, body.username.strip(), body.password)
+    finally:
+        HASH_SLOTS.release()
+    if not ok:
+        _log_failure("Failed sign-in", ip, failures)
         raise HTTPException(401, WRONG_LOGIN)
     auth.lockout.success(ip)
     _start_session(request, response, session, user)
@@ -317,14 +380,15 @@ def logout(
     session: Session = Depends(get_session),
     _auth: AuthState = Depends(_require_enabled),
 ):
-    token = request.cookies.get(COOKIE)
+    token = _token(request)
     if token:
         session.execute(
             delete(AuthSession).where(AuthSession.token_hash == _hash(token))
         )
         session.commit()
-    https = request.headers.get("x-forwarded-proto", "").lower() == "https"
-    response.delete_cookie(
-        COOKIE, path="/", httponly=True, samesite="lax", secure=https
-    )
+    response.delete_cookie(COOKIE, path="/", httponly=True, samesite="lax")
+    if _https(request):
+        response.delete_cookie(
+            SECURE_COOKIE, path="/", httponly=True, samesite="lax", secure=True
+        )
     return OkOut()

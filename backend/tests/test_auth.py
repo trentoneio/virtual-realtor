@@ -1,4 +1,7 @@
 import hashlib
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -9,7 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+import realtor.api.auth as auth_mod
 from realtor.api.app import create_app
+from realtor.api.auth import client_ip
+from realtor.auth import lockout as lockout_mod
+from realtor.auth.lockout import Blocked, Lockout
 from realtor.api.routes_searches import get_session
 from realtor.config import Settings
 from realtor.db.models import AuthSession, utcnow
@@ -223,9 +230,29 @@ def test_login_sets_session_cookie(client, app, db_session):
 def test_secure_cookie_only_over_https(client, app):
     signed_up(client, app)
     resp = login(client, headers={"X-Forwarded-Proto": "https"})
-    assert "Secure" in resp.headers["set-cookie"]
+    cookie = resp.headers["set-cookie"]
+    assert cookie.startswith("__Host-vr_session=")
+    assert "Secure" in cookie and "Path=/" in cookie and "Domain" not in cookie
     resp = login(client, headers={"X-Forwarded-Proto": "http"})
+    assert resp.headers["set-cookie"].startswith("vr_session=")
     assert "Secure" not in resp.headers["set-cookie"]
+
+
+def test_host_prefixed_cookie_is_accepted(client, app):
+    signed_up(client, app)
+    resp = login(client, headers={"X-Forwarded-Proto": "https"})
+    token = resp.headers["set-cookie"].split(";")[0].split("=", 1)[1]
+    client.cookies.clear()  # the test client won't send Secure cookies over http
+    ok = client.get("/api/searches", headers={"Cookie": f"__Host-vr_session={token}"})
+    assert ok.status_code == 200
+    out = client.post(
+        "/api/auth/logout",
+        headers={**CSRF, "Cookie": f"__Host-vr_session={token}", "X-Forwarded-Proto": "https"},
+    )
+    assert out.status_code == 200
+    assert "__Host-vr_session=" in out.headers["set-cookie"]
+    again = client.get("/api/searches", headers={"Cookie": f"__Host-vr_session={token}"})
+    assert again.status_code == 401
 
 
 def test_wrong_password_and_unknown_user(client, app):
@@ -488,3 +515,155 @@ def test_cf_header_ignored_without_tunnel_marker(client, app, clock):
             "X-Real-IP": "192.168.1.30",
         },
     ).status_code == 429
+
+
+# --- review fixes ---------------------------------------------------------
+
+
+def test_reservation_counts_before_the_outcome():
+    """A burst can't all run: each attempt is recorded before verifying."""
+    lock = Lockout(clock=lambda: 0.0)
+    for _ in range(5):
+        lock.reserve("203.0.113.5")  # none has reported success or failure yet
+    with pytest.raises(Blocked):
+        lock.reserve("203.0.113.5")
+    lock.success("203.0.113.5")
+    lock.reserve("203.0.113.5")
+
+
+def test_only_two_password_checks_at_once(client, app, monkeypatch):
+    signed_up(client, app)
+    inside = []
+    peak = []
+    gate = threading.Lock()
+
+    def slow_verify(user, username, password):
+        with gate:
+            inside.append(1)
+            peak.append(len(inside))
+        time.sleep(0.5)
+        with gate:
+            inside.pop()
+        return False
+
+    monkeypatch.setattr(auth_mod, "verify_password", slow_verify)
+
+    def attempt(i):
+        return fail(client, ip=f"203.0.113.{i}")
+
+    with ThreadPoolExecutor(6) as pool:
+        results = list(pool.map(attempt, range(6)))
+    codes = sorted(r.status_code for r in results)
+    assert max(peak) <= 2
+    assert codes.count(401) == 2
+    assert codes.count(429) == 4
+    busy = [r for r in results if r.status_code == 429]
+    assert busy[0].json()["detail"].startswith("Too many sign-in attempts right now")
+    # Turned away for load, not counted as a guess.
+    assert sum(app.state.auth.lockout.is_tracked(f"203.0.113.{i}") for i in range(6)) == 2
+
+
+def test_ipv6_clients_keyed_by_64():
+    class Req:
+        def __init__(self, headers):
+            self.headers = headers
+            self.client = None
+
+    a = client_ip(Req({"x-real-ip": "2001:db8:1:2:aaaa::1"}))
+    b = client_ip(Req({"x-real-ip": "2001:db8:1:2:bbbb::9"}))
+    c = client_ip(Req({"x-real-ip": "2001:db8:1:3::1"}))
+    assert a == b == "2001:db8:1:2::/64"
+    assert c != a
+    t = client_ip(
+        Req({"x-realtor-tunnel": "1", "cf-connecting-ip": "2001:db8:9:9:1:2:3:4"})
+    )
+    assert t == "2001:db8:9:9::/64"
+    assert client_ip(Req({"x-real-ip": "198.51.100.7"})) == "198.51.100.7"
+
+
+def test_lockout_table_stays_bounded_even_when_all_blocked(monkeypatch):
+    monkeypatch.setattr(lockout_mod, "MAX_TRACKED", 50)
+    now = [0.0]
+    lock = Lockout(clock=lambda: now[0])
+    for i in range(500):
+        ip = f"10.0.{i // 256}.{i % 256}"
+        for _ in range(10):
+            try:
+                lock.reserve(ip)
+            except Blocked:
+                pass
+        now[0] += 0.001
+    assert len(lock._entries) <= 50
+
+
+def test_tunnel_traffic_refused_when_login_off(db_session, monkeypatch, tmp_path):
+    app = make_client(db_session, monkeypatch, tmp_path, enabled=False)
+    with TestClient(app) as c:
+        for path in ("/api/searches", "/api/auth/status"):
+            resp = c.get(path, headers=tunnel("203.0.113.5"))
+            assert resp.status_code == 403
+            assert resp.json()["detail"] == (
+                "Login is off. Set AUTH_ENABLED=true before using the domain."
+            )
+        # LAN traffic is unaffected; health checks too.
+        assert c.get("/api/searches").status_code == 200
+        assert c.get("/healthz", headers=tunnel("203.0.113.5")).status_code == 200
+
+
+def test_failures_and_lockouts_logged_with_ip_only(client, app, clock, caplog):
+    signed_up(client, app)
+    caplog.set_level(logging.WARNING, logger="realtor.auth")
+    caplog.clear()
+    for _ in range(10):
+        clock.now += 600
+        fail(client, ip="203.0.113.44")
+    text = caplog.text
+    assert "Failed sign-in from 203.0.113.44" in text
+    assert "locked for 15 minutes: 203.0.113.44" in text
+    assert "wrong password" not in text and "household" not in text
+    caplog.clear()
+    (app.state.auth.store.path).unlink()
+    client.get("/api/auth/status")
+    caplog.clear()
+    client.post(
+        "/api/auth/setup",
+        json={"username": "u", "password": PASSWORD, "confirm": PASSWORD, "code": "ZZZZ-ZZZZ"},
+        headers={"X-Real-IP": "192.168.1.77"},
+    )
+    assert "Wrong setup code from 192.168.1.77" in caplog.text
+    assert "ZZZZ" not in caplog.text
+
+
+def test_corrupt_user_file_means_setup_again(client, app, tmp_path, caplog):
+    signed_up(client, app)
+    path = tmp_path / "auth" / "user.json"
+    path.write_text("{not json")
+    caplog.set_level(logging.ERROR, logger="realtor.auth")
+    status = client.get("/api/auth/status")
+    assert status.status_code == 200
+    assert status.json()["setup_required"] is True
+    assert "user.json" in caplog.text
+    # Setup still needs the (new) code, and then replaces the broken file.
+    bad = do_setup(client, app, code="AAAA-AAAA")
+    assert bad.status_code == 403
+    assert do_setup(client, app).status_code == 200
+    assert json.loads(path.read_text())["username"] == "household"
+
+
+def test_parallel_guesses_from_one_address_are_reserved(client, app, monkeypatch):
+    signed_up(client, app)
+    for _ in range(4):
+        app.state.auth.lockout.failure("203.0.113.60")
+    calls = []
+
+    def slow_verify(user, username, password):
+        calls.append(1)
+        time.sleep(0.5)
+        return False
+
+    monkeypatch.setattr(auth_mod, "verify_password", slow_verify)
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda _: fail(client, ip="203.0.113.60"), range(2)))
+    # The 5th guess was counted before verifying, so its twin had to wait.
+    assert len(calls) == 1
+    assert sorted(r.status_code for r in results) == [401, 429]

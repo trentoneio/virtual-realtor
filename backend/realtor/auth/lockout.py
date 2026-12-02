@@ -6,6 +6,10 @@ forgets counts (the nginx rate limit still applies).
 After FREE_FAILURES failures each further attempt must wait
 2**(failures - FREE_FAILURES) seconds; after LOCK_FAILURES the address
 is locked for LOCK_SECONDS. A success clears the address.
+
+Callers reserve() an attempt before checking the password: the attempt is
+counted as a failure up front and cleared by success(), so a burst of
+parallel guesses from one address cannot all slip past the check.
 """
 
 import math
@@ -53,29 +57,45 @@ class Lockout:
     def check(self, ip: str) -> None:
         """Raise Blocked when this address must wait before trying again."""
         with self._lock:
-            entry = self._entries.get(ip)
-            now = self.clock()
-            if entry is None or now >= entry.blocked_until:
-                return
-            raise Blocked(
-                max(1, math.ceil(entry.blocked_until - now)),
-                entry.failures >= LOCK_FAILURES,
-            )
+            self._check(ip)
 
-    def failure(self, ip: str) -> None:
+    def reserve(self, ip: str) -> int:
+        """Atomically check and count an attempt; returns the failure count.
+
+        Raises Blocked if the address must wait.
+        """
         with self._lock:
-            now = self.clock()
-            if len(self._entries) >= MAX_TRACKED:
-                self._prune(now)
-            entry = self._entries.setdefault(ip, _Entry())
-            if entry.failures >= LOCK_FAILURES and now >= entry.blocked_until:
-                entry.failures = 0  # lock served: start counting afresh
-            entry.failures += 1
-            entry.last = now
-            if entry.failures >= LOCK_FAILURES:
-                entry.blocked_until = now + LOCK_SECONDS
-            elif entry.failures >= FREE_FAILURES:
-                entry.blocked_until = now + 2 ** (entry.failures - FREE_FAILURES)
+            self._check(ip)
+            return self._record(ip)
+
+    def failure(self, ip: str) -> int:
+        with self._lock:
+            return self._record(ip)
+
+    def _check(self, ip: str) -> None:
+        entry = self._entries.get(ip)
+        now = self.clock()
+        if entry is None or now >= entry.blocked_until:
+            return
+        raise Blocked(
+            max(1, math.ceil(entry.blocked_until - now)),
+            entry.failures >= LOCK_FAILURES,
+        )
+
+    def _record(self, ip: str) -> int:
+        now = self.clock()
+        if len(self._entries) >= MAX_TRACKED:
+            self._prune(now)
+        entry = self._entries.setdefault(ip, _Entry())
+        if entry.failures >= LOCK_FAILURES and now >= entry.blocked_until:
+            entry.failures = 0  # lock served: start counting afresh
+        entry.failures += 1
+        entry.last = now
+        if entry.failures >= LOCK_FAILURES:
+            entry.blocked_until = now + LOCK_SECONDS
+        elif entry.failures >= FREE_FAILURES:
+            entry.blocked_until = now + 2 ** (entry.failures - FREE_FAILURES)
+        return entry.failures
 
     def success(self, ip: str) -> None:
         with self._lock:
@@ -94,11 +114,10 @@ class Lockout:
         for ip in stale:
             del self._entries[ip]
         if len(self._entries) >= MAX_TRACKED:
-            # Still full: drop the oldest unblocked half.
-            free = sorted(
-                (e.last, ip)
-                for ip, e in self._entries.items()
-                if now >= e.blocked_until
-            )
-            for _, ip in free[: len(free) // 2 + 1]:
+            # Still full (e.g. a flood from many addresses): drop the least
+            # recently seen entries, blocked or not, down to 3/4 of the cap.
+            # Memory stays bounded; an evicted address just starts afresh.
+            oldest = sorted((e.last, ip) for ip, e in self._entries.items())
+            excess = len(self._entries) - (MAX_TRACKED * 3) // 4
+            for _, ip in oldest[:excess]:
                 del self._entries[ip]

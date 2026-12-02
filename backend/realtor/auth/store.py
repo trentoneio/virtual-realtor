@@ -1,6 +1,7 @@
 """The one account, kept as a password hash in AUTH_DIR/user.json."""
 
 import json
+import logging
 import os
 import secrets
 from dataclasses import dataclass
@@ -9,6 +10,8 @@ from pathlib import Path
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
+
+log = logging.getLogger("realtor.auth")
 
 _hasher = PasswordHasher()  # argon2id with the library's current defaults
 # Verified against when the username is wrong, so both failures take as long.
@@ -32,6 +35,7 @@ class UserStore:
         self.path = self.dir / "user.json"
 
     def load(self) -> User | None:
+        """The account, or None if there is none (or the file is unreadable)."""
         try:
             data = json.loads(self.path.read_text())
             return User(
@@ -40,6 +44,14 @@ class UserStore:
                 created_at=str(data["created_at"]),
             )
         except FileNotFoundError:
+            return None
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            # Treated as no account: setup (which needs the code) replaces it.
+            log.error(
+                "Login file %s is unreadable (%s); create the login again.",
+                self.path,
+                exc.__class__.__name__,
+            )
             return None
 
     def create(self, username: str, password: str) -> User:
@@ -62,7 +74,9 @@ class UserStore:
                 # link() fails if user.json exists: no clobbering a racing setup.
                 os.link(tmp, self.path)
             except FileExistsError:
-                raise UserExists() from None
+                if self.load() is not None:
+                    raise UserExists() from None
+                os.replace(tmp, self.path)  # the existing file was corrupt
         finally:
             tmp.unlink(missing_ok=True)
         return user

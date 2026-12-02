@@ -498,3 +498,48 @@ def test_unknown_price_keeps_last_known(db_session):
 
     assert result.favorite_drops == 1
     assert row_for(db_session, search, "a").price_drop_amount == 10_000
+
+
+def _broken_scoring(*args, **kwargs):
+    raise RuntimeError("scoring bug")
+
+
+def test_failure_after_fetch_rolls_back(db_session, monkeypatch):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+    row_for(db_session, search, "b").status = Status.favorited.value
+    db_session.commit()
+
+    monkeypatch.setattr("realtor.services.check.score_listing", _broken_scoring)
+    source.listings = [make_listing("a", price=390_000), make_listing("c")]
+    with pytest.raises(RuntimeError):
+        check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+    db_session.commit()  # a caller reusing the session must commit nothing
+    db_session.expire_all()
+
+    a = row_for(db_session, search, "a")
+    b = row_for(db_session, search, "b")
+    assert a.last_price == 400_000 and a.listing.price == 400_000
+    assert a.price_drop_amount is None and a.notified is True
+    assert b.status == Status.favorited.value and b.off_market is False
+    assert row_for(db_session, search, "c") is None
+    assert db_session.get(Search, search.id).last_sweep_at == T0
+
+
+def test_failed_rescore_rolls_back(db_session, monkeypatch):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b", price=300_000)])
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    search.criteria = make_criteria(
+        price={"mode": "dealbreaker", "still_ok": 350_000}
+    )
+    db_session.commit()
+    monkeypatch.setattr("realtor.services.check.score_listing", _broken_scoring)
+    with pytest.raises(RuntimeError):
+        rescore_search(db_session, search.id, FakeRouter(), T1)
+    db_session.commit()
+    db_session.expire_all()
+
+    assert row_for(db_session, search, "a").passed is True

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from realtor.db.models import CommuteCache, ListingRow, Search, SearchListing
 from realtor.domain.criteria import Commute, Criteria, TravelMode
+from realtor.domain.listing import Listing
 from realtor.domain.payment import estimate_payment
 from realtor.domain.schedule import quick_window_hours
 from realtor.domain.scoring import passes_known_dealbreakers, score_listing
@@ -225,32 +226,19 @@ def _send(notifiers: list[Notifier], summary: Summary, search_id: int) -> None:
             )
 
 
-def run_check(
+def _apply_check(
     session: Session,
-    search_id: int,
+    search: Search,
+    criteria: Criteria,
     kind: Literal["quick", "sweep"],
-    source: ListingSource,
+    listings: list[Listing],
     router: RoutingProvider,
     notifiers: list[Notifier],
     base_url: str,
     now: datetime,
 ) -> CheckResult:
-    """Run one check as a single transaction.
-
-    A source failure records the error on the search, changes nothing
-    else and re-raises so the job is marked failed.
-    """
-    search = session.get_one(Search, search_id)
-    criteria = Criteria.model_validate(search.criteria)
-
-    try:
-        listings = source.fetch(
-            criteria.locations, _fetch_window(search, kind, now)
-        )
-    except (SourceBlocked, SourceError) as exc:
-        _record_failure(session, search_id, exc, now)
-        raise
-
+    """Steps after a successful fetch; commits once at the end."""
+    search_id = search.id
     rows_by_listing: dict[int, SearchListing] = {
         sl.listing_id: sl
         for sl in session.scalars(
@@ -349,6 +337,50 @@ def run_check(
     )
 
 
+def run_check(
+    session: Session,
+    search_id: int,
+    kind: Literal["quick", "sweep"],
+    source: ListingSource,
+    router: RoutingProvider,
+    notifiers: list[Notifier],
+    base_url: str,
+    now: datetime,
+) -> CheckResult:
+    """Run one check as a single transaction.
+
+    A source failure records the error on the search, changes nothing
+    else and re-raises so the job is marked failed.
+    """
+    search = session.get_one(Search, search_id)
+    criteria = Criteria.model_validate(search.criteria)
+
+    try:
+        listings = source.fetch(
+            criteria.locations, _fetch_window(search, kind, now)
+        )
+    except (SourceBlocked, SourceError) as exc:
+        _record_failure(session, search_id, exc, now)
+        raise
+
+    try:
+        return _apply_check(
+            session,
+            search,
+            criteria,
+            kind,
+            listings,
+            router,
+            notifiers,
+            base_url,
+            now,
+        )
+    except Exception:
+        # Leave nothing behind for a caller that reuses the session.
+        session.rollback()
+        raise
+
+
 def rescore_search(
     session: Session, search_id: int, router: RoutingProvider, now: datetime
 ) -> None:
@@ -363,5 +395,11 @@ def rescore_search(
         .where(SearchListing.search_id == search_id)
         .options(selectinload(SearchListing.listing))
     ).all()
-    _score_rows(session, criteria, [(sl, sl.listing) for sl in rows], router, now)
-    session.commit()
+    try:
+        _score_rows(
+            session, criteria, [(sl, sl.listing) for sl in rows], router, now
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise

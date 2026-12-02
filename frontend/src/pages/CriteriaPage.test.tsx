@@ -66,6 +66,27 @@ describe("CriteriaPage", () => {
     expect(
       await screen.findByText("still_ok is required unless mode is ignore"),
     ).toBeInTheDocument();
+    // Fully matched inline, so no summary banner repeats it.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("lists unmatched 422 errors in the summary", async () => {
+    mockFetch(422, {
+      detail: [
+        { loc: ["body", "criteria"], msg: "commute labels must be unique" },
+      ],
+    });
+    renderPage();
+    fireEvent.change(screen.getByLabelText("Search name"), {
+      target: { value: "Home" },
+    });
+    fireEvent.change(screen.getByLabelText("Location 1"), {
+      target: { value: "Boise, ID" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "commute labels must be unique",
+    );
   });
 
   it("saves and navigates to the results", async () => {

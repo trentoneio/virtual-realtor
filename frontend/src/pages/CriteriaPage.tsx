@@ -106,7 +106,7 @@ function SearchForm({ initial, id }: { initial: SearchIn; id?: number }) {
       }}
     >
       <h1>{id === undefined ? "New search" : "Edit search"}</h1>
-      {error && (
+      {error && (unmatched.length > 0 || fieldErrors.length === 0) && (
         <div className="card error" role="alert">
           {unmatched.length > 0 ? (
             <ul>

@@ -112,12 +112,16 @@ Numeric criteria take two values, **ideal** and **still OK**:
 - As a dealbreaker, the *still OK* value is the hard limit.
 - As a preference, a home earns full points at the *ideal* value, falling in a straight line to zero at the *still OK* value (and zero beyond it).
 
-A home's score is built from two parts:
+A home's **fit** is the importance-weighted average of its preference points, scaled to 0 to 100.
 
-- **Fit (up to 98 points):** the importance-weighted average of its preference points, scaled to 0 to 98.
-- **Price edge (up to 2 points):** when price is a preference or a dealbreaker and the listing has a price, a home priced under your reference earns a small bonus. The reference is your *ideal* price for a preference and your *still OK* price for a dealbreaker. The bonus grows in a straight line from 0 at the reference to the full 2 points at 20% or more under it. Homes at or above the reference get no bonus, and so does every home when price is ignored.
+When price is a preference or a dealbreaker and the listing has a price, the score instead combines two parts:
 
-So of two homes that meet your criteria equally well, the cheaper one scores slightly higher and is listed first (with price ignored they tie, and the cheaper one is still listed first). Scores are shown with one decimal place when they have one, so a small gap stays visible. Open a card to see the breakdown bars for each criterion and the price edge as its own line.
+- **Fit (up to 98 points):** the fit above, scaled to 0 to 98.
+- **Price edge (up to 2 points):** a home priced under your reference earns a small bonus. The reference is your *ideal* price for a preference and your *still OK* price for a dealbreaker. The bonus grows in a straight line from 0 at the reference to the full 2 points at 20% or more under it; homes at or above the reference get none.
+
+When price is ignored, or a listing has no price, the score is simply the fit (0 to 100).
+
+So of two homes that meet your criteria equally well, the cheaper one scores slightly higher and is listed first (with price ignored they tie, and the cheaper one is still listed first). Scores are shown with one decimal place when they have one, so a small gap stays visible. Open a card to see the breakdown bars for each criterion and, when a home earns one, the price edge as its own line.
 
 ### Missing data is never hidden
 

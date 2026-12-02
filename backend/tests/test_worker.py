@@ -1,0 +1,153 @@
+import logging
+import threading
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
+
+from realtor.config import Settings
+from realtor.db.jobs import enqueue
+from realtor.db.models import Job, Search
+from realtor.sources.base import SourceError
+from realtor.worker import run_loop, tick
+from realtor.worker.__main__ import configure_logging
+from tests.test_check import FakeRouter, FakeSource, make_criteria, make_listing
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+def settings() -> Settings:
+    return Settings(worker_poll_seconds=0, app_base_url="http://realtor.lan")
+
+
+def make_search(session, name="Springfield", **kwargs) -> Search:
+    search = Search(name=name, criteria=make_criteria(), **kwargs)
+    session.add(search)
+    session.commit()
+    return search
+
+
+def factory(db_engine):
+    return sessionmaker(bind=db_engine, expire_on_commit=False)
+
+
+def jobs(session) -> list[Job]:
+    session.expire_all()
+    return list(session.scalars(select(Job).order_by(Job.id)))
+
+
+def test_tick_enqueues_due_sweep_for_new_search(db_engine, db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing()])
+
+    ran = tick(factory(db_engine), source, FakeRouter(), settings(), NOW)
+
+    assert ran is True
+    [job] = jobs(db_session)
+    assert (job.search_id, job.kind, job.status) == (search.id, "sweep", "done")
+    assert job.error is None
+    db_session.refresh(search)
+    assert search.last_sweep_at is not None
+    assert len(source.calls) == 1
+
+
+def test_tick_runs_queued_rescore(db_engine, db_session):
+    search = make_search(db_session, last_quick_at=NOW, last_sweep_at=NOW)
+    enqueue(db_session, search.id, "rescore")
+    source = FakeSource()
+
+    ran = tick(factory(db_engine), source, FakeRouter(), settings(), NOW)
+
+    assert ran is True
+    [job] = jobs(db_session)
+    assert (job.kind, job.status) == ("rescore", "done")
+    assert source.calls == []  # rescore never fetches
+
+
+def test_failed_job_recorded_and_loop_continues(db_engine, db_session):
+    first = make_search(db_session, name="A")
+    second = make_search(db_session, name="B")
+    source = FakeSource()
+    source.error = SourceError("listing site down")
+    f = factory(db_engine)
+
+    assert tick(f, source, FakeRouter(), settings(), NOW) is True
+    failed = jobs(db_session)
+    assert [j.status for j in failed] == ["failed", "queued"]
+    assert failed[0].search_id == first.id
+    assert failed[0].error == "SourceError: listing site down"
+    assert failed[0].finished_at is not None
+    db_session.refresh(first)
+    assert first.last_error  # recorded by run_check, survives the rollback
+
+    source.error = None
+    assert tick(f, source, FakeRouter(), settings(), NOW) is True
+    done = jobs(db_session)
+    assert [j.status for j in done[:2]] == ["failed", "done"]
+    assert done[1].search_id == second.id
+    # The failed search stays due, so it is queued again for a retry.
+    assert (done[2].search_id, done[2].status) == (first.id, "queued")
+
+
+def test_failed_job_error_truncated(db_engine, db_session):
+    make_search(db_session)
+    source = FakeSource()
+    source.error = SourceError("x" * 2000)
+
+    tick(factory(db_engine), source, FakeRouter(), settings(), NOW)
+
+    [job] = jobs(db_session)
+    assert len(job.error) == 500
+
+
+def test_no_duplicate_enqueue_while_running(db_engine, db_session):
+    search = make_search(db_session)
+    db_session.add(Job(search_id=search.id, kind="sweep", status="running"))
+    db_session.commit()
+
+    ran = tick(factory(db_engine), FakeSource(), FakeRouter(), settings(), NOW)
+
+    assert ran is False
+    assert [(j.kind, j.status) for j in jobs(db_session)] == [("sweep", "running")]
+
+
+def test_no_duplicate_enqueue_while_queued_other_kind(db_engine, db_session):
+    search = make_search(db_session)
+    enqueue(db_session, search.id, "quick")
+
+    tick(factory(db_engine), FakeSource(), FakeRouter(), settings(), NOW)
+
+    assert [j.kind for j in jobs(db_session)] == ["quick"]
+
+
+def test_tick_idle_when_nothing_due(db_engine, db_session):
+    make_search(db_session, last_quick_at=NOW, last_sweep_at=NOW)
+    later = NOW + timedelta(minutes=5)
+
+    ran = tick(factory(db_engine), FakeSource(), FakeRouter(), settings(), later)
+
+    assert ran is False
+    assert jobs(db_session) == []
+
+
+def test_run_loop_exits_when_stop_set(db_engine, db_session):
+    make_search(db_session)
+    stop = threading.Event()
+    source = FakeSource([make_listing()])
+    orig = source.fetch
+
+    def fetch_then_stop(locations, hours):
+        stop.set()  # signal arrives mid-job
+        return orig(locations, hours)
+
+    source.fetch = fetch_then_stop
+    run_loop(factory(db_engine), source, FakeRouter(), settings(), stop)
+
+    [job] = jobs(db_session)
+    assert job.status == "done"  # current job finished before exit
+
+
+def test_configure_logging_silences_httpx():
+    logging.getLogger("httpx").setLevel(logging.NOTSET)
+    configure_logging()
+    assert logging.getLogger("httpx").level == logging.WARNING

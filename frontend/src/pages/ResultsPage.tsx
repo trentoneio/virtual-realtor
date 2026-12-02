@@ -34,6 +34,11 @@ const EMPTY: Record<Tab, string> = {
 
 export default function ResultsPage() {
   const id = Number(useParams().id);
+  // A fresh page per search: tab, page, kept homes and selection reset.
+  return <Results key={id} id={id} />;
+}
+
+function Results({ id }: { id: number }) {
   const [tab, setTab] = useState<Tab>("new");
   const [page, setPage] = useState(1);
   // Homes whose status changed on this tab: kept in place (see useListings).

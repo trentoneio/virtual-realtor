@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultSearch } from "../components/criteria/defaults";
 import type { ListingOut, SearchOut, Tab } from "../types";
@@ -305,6 +305,43 @@ describe("ResultsPage", () => {
       release();
       expect(await screen.findByText("11 Main St")).toBeInTheDocument();
       expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+    });
+
+    it("starts fresh when another search is opened", async () => {
+      function GoToSearch2() {
+        const navigate = useNavigate();
+        return <button onClick={() => navigate("/searches/2")}>other search</button>;
+      }
+      const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={["/searches/1"]}>
+            <GoToSearch2 />
+            <Routes>
+              <Route path="/searches/:id" element={<ResultsPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      fireEvent.click(await screen.findByRole("tab", { name: /All matches/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+      fireEvent.click(await screen.findByText("12 Main St"));
+      fireEvent.click(await screen.findByText("✕ Rule out"));
+      await screen.findByText("↺ Restore");
+
+      fireEvent.click(screen.getByText("other search"));
+
+      expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /^New/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(calls).toContain(
+        "GET /api/searches/2/listings?tab=new&page=1&page_size=10",
+      );
+      expect(calls.filter((c) => c.startsWith("GET /api/searches/2/listings"))).toEqual([
+        "GET /api/searches/2/listings?tab=new&page=1&page_size=10",
+      ]);
     });
 
     it("hides the pager when everything fits on one page", async () => {

@@ -67,12 +67,15 @@ function SearchForm({ initial, id }: { initial: SearchIn; id?: number }) {
 
   async function save() {
     setError(null);
+    // Only SearchIn fields: an edited SearchOut also carries server state.
     const body: SearchIn = {
-      ...form,
       name: form.name.trim(),
       criteria: { ...c, locations },
+      quick_interval_hours: form.quick_interval_hours,
+      sweep_interval_hours: form.sweep_interval_hours,
       ntfy_topic: form.ntfy_topic?.trim() || null,
       email_to: form.email_to?.trim() || null,
+      price_drop_threshold: form.price_drop_threshold,
     };
     try {
       const saved =

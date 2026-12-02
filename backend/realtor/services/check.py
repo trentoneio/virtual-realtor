@@ -247,6 +247,20 @@ def _rebaseline(
             session.delete(sl)
 
 
+def _locations_unchanged(
+    session: Session, search_id: int, fetched: list[str]
+) -> bool:
+    """True if the stored locations are still the ones just fetched.
+
+    Locks the search row, so a concurrent edit either committed before
+    (and is seen here) or waits until this check commits.
+    """
+    stored = session.scalar(
+        select(Search.criteria).where(Search.id == search_id).with_for_update()
+    )
+    return (stored or {}).get("locations") == fetched
+
+
 def _send(notifiers: list[Notifier], summary: Summary, search_id: int) -> None:
     for notifier in notifiers:
         try:
@@ -329,7 +343,10 @@ def _apply_check(
         seen = {row.id for _, row in fetched}
         if rebaseline:
             _rebaseline(session, rows_by_listing, seen, now)
-            search.rebaseline_pending = False
+            # Compare and clear: if the locations changed again during
+            # this sweep, the next sweep must re-baseline for them.
+            if _locations_unchanged(session, search_id, criteria.locations):
+                search.rebaseline_pending = False
         else:
             _mark_off_market(rows_by_listing, seen, now)
 

@@ -5,6 +5,7 @@ import httpx
 import pytest
 import respx
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from realtor.db.models import CommuteCache, ListingRow, Search, SearchListing
 from realtor.domain.criteria import TravelMode
@@ -319,6 +320,31 @@ def test_rebaseline_sweep_drops_removed_area_rows(db_session):
     db_session.expire_all()
     assert row_for(db_session, search, "fav").off_market is False
     assert row_for(db_session, search, "out").off_market is False
+
+
+def test_rebaseline_flag_kept_if_locations_change_mid_sweep(db_session):
+    search, source = _rebaseline_setup(db_session)
+    source.listings = [make_listing("new-area")]
+    real_fetch = source.fetch
+
+    def fetch_while_user_edits(locations, hours):
+        result = real_fetch(locations, hours)
+        # Another request moves the search again while the fetch runs.
+        with Session(db_session.get_bind()) as other:
+            s = other.get(Search, search.id)
+            s.criteria = {**s.criteria, "locations": ["Shelbyville, IL"]}
+            s.rebaseline_pending = True
+            other.commit()
+        return result
+
+    source.fetch = fetch_while_user_edits
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    db_session.expire_all()
+    search = db_session.get(Search, search.id)
+    assert search.criteria["locations"] == ["Shelbyville, IL"]
+    # The sweep covered the previous area: the next one re-baselines.
+    assert search.rebaseline_pending is True
 
 
 def test_kept_row_seen_again_can_go_off_market(db_session):

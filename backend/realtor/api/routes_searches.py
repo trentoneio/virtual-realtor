@@ -49,15 +49,14 @@ def get_router() -> Iterator[RoutingProvider]:
 
 
 def _busy_search_ids(session: Session, ids: list[int]) -> set[int]:
-    """Searches with a running job or a queued quick/sweep job."""
+    """Searches with a queued or running job (check or rescore)."""
     if not ids:
         return set()
     return set(
         session.scalars(
             select(Job.search_id).where(
                 Job.search_id.in_(ids),
-                (Job.status == "running")
-                | ((Job.status == "queued") & Job.kind.in_(("quick", "sweep"))),
+                Job.status.in_(("queued", "running")),
             )
         )
     )

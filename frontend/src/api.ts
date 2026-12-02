@@ -142,8 +142,11 @@ export function useUpdateSearch(id: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: SearchIn) => api.updateSearch(id, body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.searches });
+    onSuccess: (saved) => {
+      // The response reports the queued rescore/sweep as check_running, so
+      // the results page polls and reloads listings once it finishes.
+      qc.setQueryData(keys.search(id), saved);
+      qc.invalidateQueries({ queryKey: keys.searches, exact: true });
       qc.invalidateQueries({ queryKey: keys.listingsFor(id) });
     },
   });

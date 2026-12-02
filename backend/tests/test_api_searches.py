@@ -220,7 +220,7 @@ def test_check_unknown_search_404(client):
     assert client.post("/api/searches/99/check").status_code == 404
 
 
-def test_check_running_false_when_only_rescore_queued(client, db_session):
+def test_check_running_while_rescore_queued(client, db_session):
     sid = client.post("/api/searches", json=body()).json()["id"]
     for j in jobs(db_session):
         j.status = "done"
@@ -229,6 +229,11 @@ def test_check_running_false_when_only_rescore_queued(client, db_session):
         f"/api/searches/{sid}",
         json={"name": "Austin", "criteria": criteria(rush_hour_padding_percent=5)},
     )
+    # Results must poll until the rescore lands, then reload.
+    assert client.get(f"/api/searches/{sid}").json()["check_running"] is True
+    for j in jobs(db_session):
+        j.status = "done"
+    db_session.commit()
     assert client.get(f"/api/searches/{sid}").json()["check_running"] is False
 
 

@@ -1,5 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, api } from "./api";
+import { ApiError, api, keys, useUpdateSearch } from "./api";
+import type { SearchIn, SearchOut } from "./types";
 
 function stubFetch(res: Response | Error) {
   const fn = vi.fn(async () => {
@@ -77,5 +81,21 @@ describe("api errors", () => {
     const err = await failure();
     expect(err.status).toBe(0);
     expect(err.message).toMatch(/Couldn't reach the server/);
+  });
+});
+
+describe("useUpdateSearch", () => {
+  it("caches the saved search so a queued rescore starts polling", async () => {
+    const qc = new QueryClient();
+    const before = { id: 3, name: "A", check_running: false } as SearchOut;
+    qc.setQueryData(keys.search(3), before);
+    stubFetch(json({ ...before, check_running: true }, 200));
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: qc }, children);
+    const { result } = renderHook(() => useUpdateSearch(3), { wrapper });
+
+    await act(() => result.current.mutateAsync({ name: "A" } as SearchIn));
+
+    expect(qc.getQueryData<SearchOut>(keys.search(3))?.check_running).toBe(true);
   });
 });

@@ -163,7 +163,12 @@ export function useCheckNow(id: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.checkNow(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.searches }),
+    // Show "Checking…" and start polling at once, without waiting for the
+    // next status fetch.
+    onSuccess: () =>
+      qc.setQueryData<SearchOut>(keys.search(id), (old) =>
+        old && { ...old, check_running: true },
+      ),
   });
 }
 

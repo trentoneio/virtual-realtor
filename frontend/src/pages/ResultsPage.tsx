@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
+  keys,
   useCheckNow,
   useListings,
   useMarkAllSeen,
@@ -36,6 +38,18 @@ export default function ResultsPage() {
   const setStatus = useSetListingStatus(id, tab);
   const markSeen = useMarkAllSeen(id);
   const checkNow = useCheckNow(id);
+
+  // Reload the lists when a running check finishes.
+  const qc = useQueryClient();
+  const checkRunning = search.data?.check_running;
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (checkRunning === undefined) return;
+    if (wasRunning.current && !checkRunning) {
+      qc.invalidateQueries({ queryKey: keys.listingsFor(id) });
+    }
+    wasRunning.current = checkRunning;
+  }, [checkRunning, id, qc]);
 
   if (search.isPending) return <div className="page muted">Loading…</div>;
   if (search.error) return <div className="page error">{search.error.message}</div>;

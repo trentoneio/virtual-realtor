@@ -130,4 +130,31 @@ describe("ResultsPage", () => {
       expect(screen.getByRole("tab", { name: "Ruled out (1)" })).toBeInTheDocument(),
     );
   });
+
+  it("refetches listings when a running check finishes", async () => {
+    search.check_running = true;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderPage();
+      await screen.findByText("Checking…");
+      const before = calls.filter((c) => c.includes("tab=new")).length;
+      search.check_running = false;
+      await vi.advanceTimersByTimeAsync(10_500);
+      await waitFor(() =>
+        expect(calls.filter((c) => c.includes("tab=new")).length).toBeGreaterThan(before),
+      );
+      expect(await screen.findByText("Check now")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts polling right after Check now", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText("Check now"));
+    expect(await screen.findByText("Checking…")).toBeInTheDocument();
+    // The server has not reported running yet; the UI must not flip back.
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.getByText("Checking…")).toBeInTheDocument();
+  });
 });

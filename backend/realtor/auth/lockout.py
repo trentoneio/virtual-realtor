@@ -39,7 +39,8 @@ class Blocked(Exception):
                 "from this address."
             )
         else:
-            msg = f"Too many failed attempts. Try again in {retry_after} seconds."
+            unit = "second" if retry_after == 1 else "seconds"
+            msg = f"Too many failed attempts. Try again in {retry_after} {unit}."
         super().__init__(msg)
 
 

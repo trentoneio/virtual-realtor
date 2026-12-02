@@ -369,8 +369,10 @@ def test_backoff_after_five_failures(client, app, clock):
         assert fail(client).status_code == 401
     resp = fail(client)
     assert resp.status_code == 429
-    assert "try again" in resp.json()["detail"].lower()
-    assert int(resp.headers["retry-after"]) >= 1
+    assert resp.json()["detail"] == (
+        "Too many failed attempts. Try again in 1 second."
+    )
+    assert resp.headers["retry-after"] == "1"
     # Even the right password is refused while waiting.
     right = login(client, headers={"CF-Connecting-IP": "203.0.113.5"})
     assert right.status_code == 429

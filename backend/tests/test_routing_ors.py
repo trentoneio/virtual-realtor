@@ -20,7 +20,7 @@ def provider():
 
 @respx.mock
 def test_geocode_parses_lon_lat_order(provider):
-    respx.get(f"{BASE}/geocode/search").mock(
+    route = respx.get(f"{BASE}/geocode/search").mock(
         return_value=httpx.Response(
             200,
             json={
@@ -34,6 +34,11 @@ def test_geocode_parses_lon_lat_order(provider):
         )
     )
     assert provider.geocode("1 Main St") == GeoPoint(37.7, -122.4, "SF, CA")
+    params = route.calls[0].request.url.params
+    assert params["boundary.country"] == "US"
+    assert params["size"] == "1"
+    assert params["text"] == "1 Main St"
+    assert params["api_key"] == "k"
 
 
 @respx.mock
@@ -99,15 +104,23 @@ def test_profile_per_mode(provider, mode, profile):
 
 @respx.mock
 def test_chunks_origins(provider):
+    seen = []
+
     def handler(request):
-        n = len(json.loads(request.content)["sources"])
-        return httpx.Response(200, json={"durations": [[60.0]] * n})
+        body = json.loads(request.content)
+        k = len(body["sources"])
+        seen.append((k, body["destinations"], len(body["locations"])))
+        # origin i (lon == i) takes i minutes; destination is last
+        return httpx.Response(
+            200, json={"durations": [[loc[0] * 60.0] for loc in body["locations"][:k]]}
+        )
 
     route = respx.post(f"{BASE}/v2/matrix/driving-car").mock(side_effect=handler)
-    origins = [GeoPoint(i, i) for i in range(120)]
-    out = provider.durations(origins, GeoPoint(0, 0), TravelMode.drive)
+    origins = [GeoPoint(0, i) for i in range(120)]
+    out = provider.durations(origins, GeoPoint(0, 999), TravelMode.drive)
     assert route.call_count == 3
-    assert out == [1.0] * 120
+    assert out == [float(i) for i in range(120)]
+    assert seen == [(50, [50], 51), (50, [50], 51), (20, [20], 21)]
 
 
 def test_empty_origins_makes_no_request(provider):

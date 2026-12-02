@@ -49,7 +49,7 @@ You need Docker with the Compose plugin. All images support arm64, so a Raspberr
 
    `.env` is git-ignored. Edit it as described below.
 
-3. **Set a database password.** Change `POSTGRES_PASSWORD` in `.env`. The database is not published outside Docker, but pick something non-default anyway. Set it before the first start: the password is baked into the database volume the first time it is created.
+3. **Set a database password.** Change `POSTGRES_PASSWORD` in `.env`. The database is not published outside Docker, but pick something non-default anyway. Use letters and digits only (no `@ : / # % ?`), because Compose puts the password into the `DATABASE_URL` connection string. Set it before the first start: the password is fixed when `./data/postgres` is first created, and changing it later means deleting that directory, which deletes your data.
 
 4. **Get a free OpenRouteService key.** Sign up at <https://openrouteservice.org> (no credit card), create a token, and put it in `.env` as `ORS_API_KEY`. It is used to look up commute destination addresses (geocoding) and to estimate drive, bike and walk times. Without a key the app still works for everything except commutes.
 
@@ -65,7 +65,7 @@ You need Docker with the Compose plugin. All images support arm64, so a Raspberr
    docker compose up -d --build
    ```
 
-   The first build takes a few minutes on a Pi.
+   The first build takes a few minutes on a Pi. If you edit `.env` later, run `docker compose up -d` again to apply the change.
 
 9. **Open `http://<pi-ip>:8095`** from any device on your network, create a search, and the first full check starts automatically.
 
@@ -77,13 +77,14 @@ All settings live in `.env`.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `POSTGRES_PASSWORD` | `realtor` | Database password. Change it. |
+| `POSTGRES_PASSWORD` | `realtor` | Database password. Change it before the first start. Letters and digits only (it is embedded in `DATABASE_URL`); fixed once `./data/postgres` exists. |
 | `PORT` | `8095` | Port the web UI is published on. |
 | `APP_BASE_URL` | `http://localhost:8095` | Base URL used for links in notifications. |
 | `ORS_API_KEY` | empty | OpenRouteService key for geocoding and commute times. |
 | `ORS_BASE_URL` | `https://api.openrouteservice.org` | ORS endpoint (change only for a self-hosted ORS). |
 | `NTFY_SERVER` | `https://ntfy.sh` | ntfy server for push notifications. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | empty (port 587) | Optional email notifications. |
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | empty | Optional email notifications. |
+| `SMTP_PORT` | `587` | SMTP server port. |
 | `LISTING_REQUEST_DELAY_SECONDS` | `3.0` | Pause between listing requests. |
 | `WORKER_POLL_SECONDS` | `30` | How often the worker looks for due jobs. |
 
@@ -150,7 +151,7 @@ pip install -e '.[dev]'
 python -m pytest -q
 ```
 
-Run pytest as `python -m pytest` (a bare `pytest` may not find the test package). Tests never touch the network; HomeHarvest and ORS are faked.
+Run it as a module from `backend/` (`python -m pytest`): the tests import as the `tests` package, which a bare `pytest` does not put on the path. Tests never touch the network; HomeHarvest and ORS are faked.
 
 Frontend: there is no need for Node on the host. `scripts/npm.sh` runs npm in a Docker container.
 

@@ -1,15 +1,9 @@
 """Postgres-backed job queue shared by the API and the worker."""
 
-from datetime import datetime
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from realtor.db.models import Job
-
-
-def _now() -> datetime:
-    return datetime.now().astimezone()
+from realtor.db.models import Job, utcnow
 
 
 def enqueue(session: Session, search_id: int, kind: str) -> Job:
@@ -45,7 +39,7 @@ def claim_next(session: Session) -> Job | None:
         session.rollback()
         return None
     job.status = "running"
-    job.started_at = _now()
+    job.started_at = utcnow()
     session.commit()
     return job
 
@@ -53,7 +47,7 @@ def claim_next(session: Session) -> Job | None:
 def finish(session: Session, job: Job, error: str | None) -> None:
     job.status = "failed" if error else "done"
     job.error = error
-    job.finished_at = _now()
+    job.finished_at = utcnow()
     session.commit()
 
 

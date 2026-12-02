@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -48,8 +48,8 @@ _LISTING_FIELDS = (
 )
 
 
-def _now() -> datetime:
-    return datetime.now().astimezone()
+def utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 class Base(DeclarativeBase):
@@ -71,7 +71,7 @@ class Search(Base):
     last_sweep_at: Mapped[datetime | None] = mapped_column(TZ)
     last_error: Mapped[str | None] = mapped_column(Text)
     last_error_at: Mapped[datetime | None] = mapped_column(TZ)
-    created_at: Mapped[datetime] = mapped_column(TZ, default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZ, default=utcnow)
 
     search_listings: Mapped[list["SearchListing"]] = relationship(
         back_populates="search",
@@ -253,7 +253,7 @@ class Job(Base):
     kind: Mapped[str] = mapped_column(String)  # quick | sweep | rescore
     status: Mapped[str] = mapped_column(String, default="queued")
     error: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(TZ, default=_now)
+    created_at: Mapped[datetime] = mapped_column(TZ, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(TZ)
     finished_at: Mapped[datetime | None] = mapped_column(TZ)
 

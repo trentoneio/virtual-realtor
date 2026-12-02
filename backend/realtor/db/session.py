@@ -5,7 +5,11 @@ from realtor.config import get_settings
 
 
 def make_engine(url: str) -> Engine:
-    return create_engine(url, pool_pre_ping=True)
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        connect_args={"options": "-c timezone=utc"},
+    )
 
 
 SessionLocal = sessionmaker(

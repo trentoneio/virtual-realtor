@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -130,3 +130,14 @@ def test_commute_cache_unique(db_session):
 
     db_session.add(CommuteCache(**{**kwargs, "travel_mode": "walk"}))
     db_session.commit()
+
+
+def test_datetimes_are_utc(db_session):
+    search = make_search(db_session)
+    job = Job(search_id=search.id, kind="quick")
+    db_session.add(job)
+    db_session.commit()
+    db_session.refresh(search)
+    db_session.refresh(job)
+    assert search.created_at.utcoffset() == timedelta(0)
+    assert job.created_at.utcoffset() == timedelta(0)

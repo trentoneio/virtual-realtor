@@ -1,7 +1,7 @@
 import os
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 TEST_DATABASE_URL = os.environ.get(
@@ -14,8 +14,9 @@ TEST_DATABASE_URL = os.environ.get(
 def db_engine():
     """Engine on the test DB with all tables created once per session."""
     from realtor.db.models import Base
+    from realtor.db.session import make_engine
 
-    engine = create_engine(TEST_DATABASE_URL)
+    engine = make_engine(TEST_DATABASE_URL)
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))

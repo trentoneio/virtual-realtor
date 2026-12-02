@@ -99,13 +99,13 @@ class Commute(BaseModel):
 
 
 class Finance(BaseModel):
-    down_payment_amount: float | None = None
-    down_payment_percent: float | None = None
-    interest_rate_percent: float = 6.5
-    term_years: int = 30
-    property_tax_rate_percent: float = 1.0
-    insurance_annual: float = 1500
-    pmi_rate_percent: float = 0.5
+    down_payment_amount: float | None = Field(default=None, ge=0)
+    down_payment_percent: float | None = Field(default=None, ge=0, le=100)
+    interest_rate_percent: float = Field(default=6.5, ge=0, le=100)
+    term_years: int = Field(default=30, ge=1, le=50)
+    property_tax_rate_percent: float = Field(default=1.0, ge=0, le=100)
+    insurance_annual: float = Field(default=1500, ge=0)
+    pmi_rate_percent: float = Field(default=0.5, ge=0, le=100)
 
     @model_validator(mode="after")
     def _one_down_payment(self):

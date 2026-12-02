@@ -144,3 +144,30 @@ def test_criteria_round_trips_json():
         keywords=[KeywordCriterion(keyword="pool", mode="preference")],
     )
     assert Criteria.model_validate_json(c.model_dump_json()) == c
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("term_years", 0),
+        ("term_years", 51),
+        ("interest_rate_percent", -1),
+        ("interest_rate_percent", 101),
+        ("property_tax_rate_percent", -0.1),
+        ("property_tax_rate_percent", 100.5),
+        ("pmi_rate_percent", -1),
+        ("pmi_rate_percent", 101),
+        ("down_payment_percent", -5),
+        ("down_payment_percent", 101),
+        ("insurance_annual", -1),
+    ],
+)
+def test_finance_bounds(field, value):
+    with pytest.raises(ValidationError):
+        Finance(**{"down_payment_percent": 20, field: value})
+
+
+def test_finance_bounds_down_payment_amount():
+    with pytest.raises(ValidationError):
+        Finance(down_payment_amount=-1)
+    assert Finance(down_payment_amount=0).down_payment_amount == 0

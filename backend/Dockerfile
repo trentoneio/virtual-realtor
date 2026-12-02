@@ -12,8 +12,13 @@ RUN pip install .
 COPY alembic.ini ./
 COPY alembic ./alembic
 
+# /data/auth holds the login file. A fresh named volume mounted there
+# copies this directory's owner and mode, so uid 10001 can write it.
 RUN useradd --system --uid 10001 --no-create-home realtor \
-    && chown -R realtor /app
+    && chown -R realtor /app \
+    && mkdir -p /data/auth \
+    && chown realtor:realtor /data/auth \
+    && chmod 700 /data/auth
 USER realtor
 
 EXPOSE 8000

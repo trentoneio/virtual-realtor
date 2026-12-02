@@ -22,6 +22,11 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://realtor:${POSTGRES_PASSWORD}@db:5432/realtor
+      AUTH_DIR: /data/auth
+    volumes:
+      # The login file (user.json). Named volume so the non-root api can
+      # write it on first run without any host-side chown.
+      - auth:/data/auth
     depends_on:
       db:
         condition: service_healthy
@@ -51,6 +56,9 @@ services:
       - proxy
     depends_on:
       - api
+
+volumes:
+  auth:
 
 networks:
   # A cloudflared container (run separately) joins this network as an

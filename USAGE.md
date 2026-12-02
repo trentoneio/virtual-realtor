@@ -527,7 +527,7 @@ Docker normally gives its networks addresses from `172.16.0.0/12`, but if those 
 
 ### Keep the rules after a reboot
 
-The rules are lost on reboot. A small systemd service adds them again after Docker starts, without adding duplicates (`iptables -C` checks for a rule before `-I` inserts it). Edit the addresses at the top, then create `/usr/local/sbin/realtor-lan-rules`:
+The rules are lost on reboot. A small systemd service adds them again after Docker starts. Each run first removes any copies of its own rules, then inserts them in a fixed order, so re-running never creates duplicates and the ACCEPT lines always end up above the REJECT. Edit the addresses at the top, then create `/usr/local/sbin/realtor-lan-rules`:
 
 ```sh
 #!/bin/sh
@@ -535,17 +535,32 @@ The rules are lost on reboot. A small systemd service adds them again after Dock
 set -eu
 CONTAINERS=172.16.0.0/12
 LAN=192.168.1.0/24
-rule() { iptables -C DOCKER-USER "$@" 2>/dev/null || iptables -I DOCKER-USER "$@"; }
 
-rule -s "$CONTAINERS" -d "$LAN" -m conntrack --ctstate NEW -j REJECT
-# Only if /etc/resolv.conf lists a LAN resolver (example address):
-rule -s "$CONTAINERS" -d 192.168.1.1 -p udp --dport 53 -j ACCEPT
-rule -s "$CONTAINERS" -d 192.168.1.1 -p tcp --dport 53 -j ACCEPT
-# Only if you use a LAN mail server (example address and port):
-# rule -s "$CONTAINERS" -d 192.168.1.10 -p tcp --dport 587 -j ACCEPT
+# One rule per line. The first line is the REJECT; the ACCEPT lines after
+# it are exceptions and end up above it. Delete the lines you don't need.
+RULES="
+-s $CONTAINERS -d $LAN -m conntrack --ctstate NEW -j REJECT
+-s $CONTAINERS -d 192.168.1.1 -p udp --dport 53 -j ACCEPT
+-s $CONTAINERS -d 192.168.1.1 -p tcp --dport 53 -j ACCEPT
+"
+# Only if you use a LAN mail server, add a line like:
+# -s $CONTAINERS -d 192.168.1.10 -p tcp --dport 587 -j ACCEPT
+
+# Remove every existing copy of these rules ...
+echo "$RULES" | while read -r r; do
+  [ -n "$r" ] || continue
+  # shellcheck disable=SC2086
+  while iptables -C DOCKER-USER $r 2>/dev/null; do iptables -D DOCKER-USER $r; done
+done
+# ... then insert them in order; each -I goes to the top of the chain.
+echo "$RULES" | while read -r r; do
+  [ -n "$r" ] || continue
+  # shellcheck disable=SC2086
+  iptables -I DOCKER-USER $r
+done
 ```
 
-Delete the lines you don't need (as above, the REJECT line comes first and the ACCEPT lines after it, so on a fresh boot the ACCEPT lines end up above the REJECT). Then:
+The two DNS lines are for a LAN resolver (192.168.1.1 is an example); delete them if `/etc/resolv.conf` doesn't list a LAN address. Then:
 
 ```sh
 sudo chmod 755 /usr/local/sbin/realtor-lan-rules

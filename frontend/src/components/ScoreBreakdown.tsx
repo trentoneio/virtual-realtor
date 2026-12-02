@@ -27,7 +27,8 @@ function Row({ item }: { item: BreakdownOut }) {
   } else if (item.ignored) {
     body = <span className="bk-text muted">ignored (not listed)</span>;
   } else {
-    const pct = Math.max(0, Math.min(100, item.sub_score ?? 0));
+    // The API sends sub-scores as 0–1.
+    const pct = Math.max(0, Math.min(100, (item.sub_score ?? 0) * 100));
     body = (
       <>
         <span className="bar" role="presentation">

@@ -19,7 +19,7 @@ function make(over: Partial<ListingOut> = {}): ListingOut {
     lon: 2,
     score: 91,
     breakdown: [
-      { key: "beds", label: "Bedrooms", value: 3, sub_score: 100, weight: 3, ignored: false },
+      { key: "beds", label: "Bedrooms", value: 3, sub_score: 1, weight: 3, ignored: false },
       { key: "hoa", label: "HOA", value: null, sub_score: null, weight: 0, ignored: true },
       { key: "lot", label: "Lot size", value: null, sub_score: null, weight: 2, ignored: true },
     ],

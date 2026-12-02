@@ -45,7 +45,7 @@ def estimate_payment(listing: Listing, finance: Finance) -> PaymentEstimate | No
     insurance = finance.insurance_annual / 12
     pmi = (
         loan * finance.pmi_rate_percent / 100 / 12
-        if down / price < PMI_DOWN_THRESHOLD
+        if down / price < PMI_DOWN_THRESHOLD - 1e-9  # tolerate float rounding
         else 0.0
     )
     hoa = listing.hoa_monthly or 0.0

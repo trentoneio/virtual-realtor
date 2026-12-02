@@ -60,6 +60,11 @@ def test_pmi_below_20_percent():
     assert p.pmi == pytest.approx(150.0)
 
 
+def test_no_pmi_at_exactly_20_percent_despite_float_rounding():
+    p = estimate_payment(make_listing(price=300_001), make_finance())
+    assert p.pmi == 0
+
+
 def test_listing_tax_overrides_rate():
     p = estimate_payment(make_listing(annual_tax=6000), make_finance())
     assert p.tax == 500
@@ -78,7 +83,8 @@ def test_zero_interest():
 
 
 def test_down_payment_amount_clamped_to_price():
-    p = estimate_payment(make_listing(), make_finance(down_payment_percent=None, down_payment_amount=900_000))
+    finance = make_finance(down_payment_percent=None, down_payment_amount=900_000)
+    p = estimate_payment(make_listing(), finance)
     assert p.principal_interest == 0
     assert p.pmi == 0
 

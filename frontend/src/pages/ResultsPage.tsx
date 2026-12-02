@@ -33,7 +33,7 @@ export default function ResultsPage() {
 
   const search = useSearch(id);
   const listings = useListings(id, tab);
-  const setStatus = useSetListingStatus(id);
+  const setStatus = useSetListingStatus(id, tab);
   const markSeen = useMarkAllSeen(id);
   const checkNow = useCheckNow(id);
 
@@ -122,7 +122,7 @@ export default function ResultsPage() {
               selected={l.listing_id === selectedId}
               onSelect={() => pick(l.listing_id)}
               onStatus={(status) =>
-                setStatus.mutate({ listingId: l.listing_id, status })
+                setStatus.mutateAsync({ listingId: l.listing_id, status })
               }
             />
           ))}

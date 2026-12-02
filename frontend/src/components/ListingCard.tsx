@@ -22,19 +22,25 @@ interface Props {
   listing: ListingOut;
   selected: boolean;
   onSelect: () => void;
-  onStatus: (status: SettableStatus) => void;
+  // May return the mutation's promise; failures are shown by the page.
+  onStatus: (status: SettableStatus) => unknown;
 }
 
 export default function ListingCard({ listing: l, selected, onSelect, onStatus }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const sentSeen = useRef(false);
 
+  function fire(status: SettableStatus, onError?: () => void) {
+    Promise.resolve(onStatus(status)).catch(() => onError?.());
+  }
+
   useEffect(() => {
     if (!selected) return;
     ref.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     if (l.status === "new" && !sentSeen.current) {
       sentSeen.current = true;
-      onStatus("seen");
+      // Allow a retry on the next open if the post fails.
+      fire("seen", () => (sentSeen.current = false));
     }
     // onStatus identity may change every render; only selection/status matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -90,13 +96,13 @@ export default function ListingCard({ listing: l, selected, onSelect, onStatus }
             <div className="actions" onClick={(e) => e.stopPropagation()}>
               <button
                 className="btn"
-                onClick={() => onStatus(favorited ? "seen" : "favorited")}
+                onClick={() => fire(favorited ? "seen" : "favorited")}
               >
                 {favorited ? "★ Unfavorite" : "★ Favorite"}
               </button>
               <button
                 className="btn"
-                onClick={() => onStatus(ruledOut ? "seen" : "ruled_out")}
+                onClick={() => fire(ruledOut ? "seen" : "ruled_out")}
               >
                 {ruledOut ? "↺ Restore" : "✕ Rule out"}
               </button>

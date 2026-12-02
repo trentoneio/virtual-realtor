@@ -173,12 +173,47 @@ export const useListings = (id: number, tab: Tab) =>
     queryFn: () => api.listListings(id, tab),
   });
 
-export function useSetListingStatus(id: number) {
+function inTab(l: ListingOut, tab: Tab): boolean {
+  if (tab === "new") return l.status === "new";
+  if (tab === "all") return l.status !== "ruled_out" && !l.off_market;
+  if (tab === "shortlist") return l.status === "favorited";
+  return l.status === "ruled_out";
+}
+
+const TAB_NAMES: Tab[] = ["new", "all", "shortlist", "ruled_out"];
+
+/**
+ * Patch the changed listing into the current tab's cache so the card stays
+ * put (in its new state) until the user switches tabs; the other tabs are
+ * refetched. Tab counts are adjusted locally.
+ */
+export function useSetListingStatus(id: number, tab: Tab) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { listingId: number; status: SettableStatus }) =>
       api.setListingStatus(id, v.listingId, v.status),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.listingsFor(id) }),
+    onSuccess: (updated) => {
+      qc.setQueryData<ListingsOut>(keys.listings(id, tab), (old) => {
+        if (!old) return old;
+        const prev = old.listings.find((l) => l.listing_id === updated.listing_id);
+        const counts = { ...old.counts };
+        if (prev) {
+          for (const t of TAB_NAMES) {
+            counts[t] += Number(inTab(updated, t)) - Number(inTab(prev, t));
+          }
+        }
+        return {
+          counts,
+          listings: old.listings.map((l) =>
+            l.listing_id === updated.listing_id ? updated : l,
+          ),
+        };
+      });
+      qc.invalidateQueries({
+        queryKey: keys.listingsFor(id),
+        predicate: (q) => q.queryKey[2] !== tab,
+      });
+    },
   });
 }
 

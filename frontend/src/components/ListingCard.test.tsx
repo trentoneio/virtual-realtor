@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ListingOut } from "../types";
 import ListingCard from "./ListingCard";
@@ -72,6 +72,18 @@ describe("ListingCard", () => {
     );
     expect(onStatus).toHaveBeenCalledTimes(1);
     expect(onStatus).toHaveBeenCalledWith("seen");
+  });
+
+  it("retries marking seen on the next open after a failure", async () => {
+    const onStatus = vi.fn().mockRejectedValueOnce(new Error("boom"));
+    const card = (selected: boolean) => (
+      <ListingCard listing={make({ status: "new" })} selected={selected} onSelect={noop} onStatus={onStatus} />
+    );
+    const { rerender } = render(card(true));
+    await waitFor(() => expect(onStatus).toHaveBeenCalledTimes(1));
+    rerender(card(false));
+    rerender(card(true));
+    await waitFor(() => expect(onStatus).toHaveBeenCalledTimes(2));
   });
 
   it("renders a placeholder without a photo", () => {

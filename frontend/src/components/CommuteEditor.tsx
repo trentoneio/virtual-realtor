@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Commute, NumericCriterion, TravelMode } from "../types";
 import CriterionControl from "./CriterionControl";
@@ -36,6 +36,10 @@ export default function CommuteEditor({
     value.map((c) => ({ label: c.address, error: null, busy: false })),
   );
 
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const anyBusy = matches.some((m) => m.busy);
+
   const allMatched = value.every((_, i) => matches[i]?.label != null);
   useEffect(() => {
     onValidityChange(allMatched);
@@ -72,7 +76,17 @@ export default function CommuteEditor({
     patchMatch(i, { busy: true, error: null });
     try {
       const r = await api.geocode(address);
-      patch(i, { lat: r.lat, lon: r.lon });
+      // Remove is locked while a lookup runs, so index i is still this row;
+      // drop the result if its address changed in the meantime.
+      if (valueRef.current[i]?.address !== address) {
+        patchMatch(i, { busy: false });
+        return;
+      }
+      onChange(
+        valueRef.current.map((c, j) =>
+          j === i ? { ...c, lat: r.lat, lon: r.lon } : c,
+        ),
+      );
       patchMatch(i, { label: r.label, busy: false });
     } catch (e) {
       patchMatch(i, {
@@ -105,6 +119,7 @@ export default function CommuteEditor({
                 <input
                   aria-label={`Commute ${n} address`}
                   value={c.address}
+                  disabled={m.busy}
                   onChange={(e) => {
                     patch(i, { address: e.target.value });
                     patchMatch(i, { label: null, error: null });
@@ -123,6 +138,7 @@ export default function CommuteEditor({
                 type="button"
                 className="btn btn-danger"
                 aria-label={`Remove commute ${n}`}
+                disabled={anyBusy}
                 onClick={() => remove(i)}
               >
                 Remove

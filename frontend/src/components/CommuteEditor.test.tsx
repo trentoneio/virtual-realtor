@@ -19,6 +19,13 @@ function Harness({
         onChange={setValue}
         onValidityChange={onValidity}
       />
+      <button
+        onClick={() =>
+          setValue((v) => v.map((c) => ({ ...c, address: "Elsewhere" })))
+        }
+      >
+        Change address externally
+      </button>
       <pre data-testid="value">{JSON.stringify(value)}</pre>
     </>
   );
@@ -70,6 +77,43 @@ describe("CommuteEditor", () => {
     expect(await screen.findByText("Matched: Boise, ID, USA")).toBeInTheDocument();
     await waitFor(() => expect(onValidity).toHaveBeenLastCalledWith(true));
     expect(screen.getByTestId("value").textContent).toContain("43.61");
+  });
+
+  it("ignores a lookup result if the address changed meanwhile", async () => {
+    let resolve!: (r: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockReturnValue(new Promise<Response>((r) => (resolve = r))),
+    );
+    const onValidity = vi.fn();
+    render(<Harness onValidity={onValidity} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add commute" }));
+    fireEvent.change(screen.getByLabelText("Commute 1 address"), {
+      target: { value: "Boise" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+
+    // While busy the row is locked.
+    expect(screen.getByLabelText("Commute 1 address")).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Remove commute 1" }),
+    ).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change address externally" }),
+    );
+    resolve(
+      new Response(
+        JSON.stringify({ lat: 43.61, lon: -116.2, label: "Boise, ID, USA" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Find" })).toBeEnabled(),
+    );
+    expect(screen.queryByText(/Matched:/)).toBeNull();
+    expect(screen.getByTestId("value").textContent).not.toContain("43.61");
+    expect(onValidity).toHaveBeenLastCalledWith(false);
   });
 
   it("clears the match when the address is edited", () => {

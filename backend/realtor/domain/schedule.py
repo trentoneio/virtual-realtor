@@ -28,3 +28,30 @@ def quick_window_hours(last_check_at: datetime, now: datetime) -> int:
     """Hours to look back: time since the last check, rounded up, plus 1."""
     hours = (now - last_check_at).total_seconds() / 3600
     return math.ceil(hours) + 1
+
+
+def next_check_at(search, now: datetime) -> datetime:
+    """Earliest time the scheduler would run this search's next check.
+
+    Mirrors `due_check`, plus the worker's backoff after a failure.
+    `search` needs the last_* timestamps and the interval hours.
+    """
+    quick = timedelta(hours=search.quick_interval_hours)
+    if search.last_sweep_at is None:
+        at = now
+    else:
+        sweep_at = search.last_sweep_at + timedelta(
+            hours=search.sweep_interval_hours
+        )
+        if now >= sweep_at:
+            at = sweep_at
+        else:
+            latest = max(
+                t
+                for t in (search.last_quick_at, search.last_sweep_at)
+                if t is not None
+            )
+            at = latest + quick
+    if search.last_error_at is not None and search.last_error_at > now - quick:
+        at = max(at, search.last_error_at + quick)
+    return at

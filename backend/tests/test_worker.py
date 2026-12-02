@@ -207,3 +207,27 @@ def test_finish_retried_once_on_fresh_session(db_engine, db_session, monkeypatch
     assert len(calls) == 2
     [job] = jobs(db_session)
     assert job.status == "done"
+
+
+def test_scheduling_error_does_not_block_queued_jobs(
+    db_engine, db_session, monkeypatch
+):
+    import realtor.worker as worker
+
+    bad = make_search(db_session, name="A")
+    good = make_search(db_session, name="B", last_quick_at=NOW, last_sweep_at=NOW)
+    enqueue(db_session, good.id, "rescore")
+    real_enqueue = worker.enqueue
+
+    def flaky_enqueue(session, search_id, kind):
+        if search_id == bad.id:
+            raise RuntimeError("boom")
+        return real_enqueue(session, search_id, kind)
+
+    monkeypatch.setattr(worker, "enqueue", flaky_enqueue)
+
+    ran = tick(factory(db_engine), FakeSource(), FakeRouter(), settings(), NOW)
+
+    assert ran is True
+    [job] = jobs(db_session)
+    assert (job.search_id, job.kind, job.status) == (good.id, "rescore", "done")

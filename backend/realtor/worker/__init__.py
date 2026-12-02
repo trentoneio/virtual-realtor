@@ -41,22 +41,33 @@ def _enqueue_due(session_factory: SessionFactory, now: datetime) -> None:
                 )
             )
         )
-        for search in session.scalars(select(Search).order_by(Search.id)).all():
-            if search.id in busy:
+        for search_id in session.scalars(
+            select(Search.id).order_by(Search.id)
+        ).all():
+            if search_id in busy:
                 continue
-            if search.last_error_at is not None and search.last_error_at > (
-                now - timedelta(hours=max(1, search.quick_interval_hours))
-            ):
-                continue  # back off after a failure instead of hammering
-            kind = due_check(
-                search.last_quick_at,
-                search.last_sweep_at,
-                search.quick_interval_hours,
-                search.sweep_interval_hours,
-                now,
-            )
-            if kind is not None:
-                enqueue(session, search.id, kind)
+            try:
+                _enqueue_if_due(session, search_id, now)
+            except Exception:
+                session.rollback()
+                logger.exception("scheduling search %s failed", search_id)
+
+
+def _enqueue_if_due(session: Session, search_id: int, now: datetime) -> None:
+    search = session.get_one(Search, search_id)
+    if search.last_error_at is not None and search.last_error_at > (
+        now - timedelta(hours=max(1, search.quick_interval_hours))
+    ):
+        return  # back off after a failure instead of hammering
+    kind = due_check(
+        search.last_quick_at,
+        search.last_sweep_at,
+        search.quick_interval_hours,
+        search.sweep_interval_hours,
+        now,
+    )
+    if kind is not None:
+        enqueue(session, search_id, kind)
 
 
 def _execute(

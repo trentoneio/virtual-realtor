@@ -26,7 +26,7 @@ ROUTING_DOWN = "Couldn't reach the commute service — try again in a minute."
 ADDRESS_NOT_FOUND = (
     "Couldn't find that address — try adding the city and state."
 )
-DUPLICATE ="A search with that name already exists."
+DUPLICATE = "A search with that name already exists."
 NO_ORS_KEY = (
     "Commute lookup needs an OpenRouteService key — add ORS_API_KEY to .env."
 )

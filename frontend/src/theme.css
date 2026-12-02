@@ -174,3 +174,46 @@ a {
     padding: 0.75rem;
   }
 }
+
+.criterion {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.criterion-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  margin: 0.25rem 0;
+}
+
+.criterion-label {
+  min-width: 9rem;
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.field-error {
+  font-size: 0.85rem;
+  margin-top: 0.2rem;
+}
+
+input,
+select {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.3rem 0.5rem;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+input[type="number"] {
+  width: 8rem;
+}

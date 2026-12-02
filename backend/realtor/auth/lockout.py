@@ -1,0 +1,103 @@
+"""Per-client-IP guessing limits for login and the setup code.
+
+Kept in memory: the api runs as a single process, and a restart only
+forgets counts (the nginx rate limit still applies).
+
+After FREE_FAILURES failures each further attempt must wait
+2**(failures - FREE_FAILURES) seconds; after LOCK_FAILURES the address
+is locked for LOCK_SECONDS. A success clears the address.
+"""
+
+import math
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+FREE_FAILURES = 5
+LOCK_FAILURES = 10
+LOCK_SECONDS = 15 * 60
+# Entries untouched this long are dropped when the table gets big.
+FORGET_SECONDS = 24 * 60 * 60
+MAX_TRACKED = 10_000
+
+
+@dataclass
+class _Entry:
+    failures: int = 0
+    blocked_until: float = 0.0
+    last: float = 0.0
+
+
+class Blocked(Exception):
+    def __init__(self, retry_after: int, locked: bool) -> None:
+        self.retry_after = retry_after
+        self.locked = locked
+        if locked:
+            msg = (
+                "Too many failed attempts. Sign-in is locked for 15 minutes "
+                "from this address."
+            )
+        else:
+            msg = f"Too many failed attempts. Try again in {retry_after} seconds."
+        super().__init__(msg)
+
+
+class Lockout:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self.clock = clock
+        self._entries: dict[str, _Entry] = {}
+        self._lock = threading.Lock()
+
+    def check(self, ip: str) -> None:
+        """Raise Blocked when this address must wait before trying again."""
+        with self._lock:
+            entry = self._entries.get(ip)
+            now = self.clock()
+            if entry is None or now >= entry.blocked_until:
+                return
+            raise Blocked(
+                max(1, math.ceil(entry.blocked_until - now)),
+                entry.failures >= LOCK_FAILURES,
+            )
+
+    def failure(self, ip: str) -> None:
+        with self._lock:
+            now = self.clock()
+            if len(self._entries) >= MAX_TRACKED:
+                self._prune(now)
+            entry = self._entries.setdefault(ip, _Entry())
+            if entry.failures >= LOCK_FAILURES and now >= entry.blocked_until:
+                entry.failures = 0  # lock served: start counting afresh
+            entry.failures += 1
+            entry.last = now
+            if entry.failures >= LOCK_FAILURES:
+                entry.blocked_until = now + LOCK_SECONDS
+            elif entry.failures >= FREE_FAILURES:
+                entry.blocked_until = now + 2 ** (entry.failures - FREE_FAILURES)
+
+    def success(self, ip: str) -> None:
+        with self._lock:
+            self._entries.pop(ip, None)
+
+    def is_tracked(self, ip: str) -> bool:
+        with self._lock:
+            return ip in self._entries
+
+    def _prune(self, now: float) -> None:
+        stale = [
+            ip
+            for ip, e in self._entries.items()
+            if now >= e.blocked_until and now - e.last > FORGET_SECONDS
+        ]
+        for ip in stale:
+            del self._entries[ip]
+        if len(self._entries) >= MAX_TRACKED:
+            # Still full: drop the oldest unblocked half.
+            free = sorted(
+                (e.last, ip)
+                for ip, e in self._entries.items()
+                if now >= e.blocked_until
+            )
+            for _, ip in free[: len(free) // 2 + 1]:
+                del self._entries[ip]

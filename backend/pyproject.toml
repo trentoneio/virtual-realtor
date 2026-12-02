@@ -17,6 +17,7 @@ dependencies = [
   "httpx==0.29.0",
   "homeharvest==2.1.0",
   "pandas==2.3.3",
+  "argon2-cffi==25.1.0",
 ]
 
 [project.optional-dependencies]

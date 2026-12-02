@@ -3,7 +3,7 @@
 import logging
 import threading
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -43,6 +43,10 @@ def _enqueue_due(session_factory: SessionFactory, now: datetime) -> None:
         for search in session.scalars(select(Search).order_by(Search.id)).all():
             if search.id in busy:
                 continue
+            if search.last_error_at is not None and search.last_error_at > (
+                now - timedelta(hours=max(1, search.quick_interval_hours))
+            ):
+                continue  # back off after a failure instead of hammering
             kind = due_check(
                 search.last_quick_at,
                 search.last_sweep_at,

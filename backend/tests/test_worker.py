@@ -85,8 +85,6 @@ def test_failed_job_recorded_and_loop_continues(db_engine, db_session):
     done = jobs(db_session)
     assert [j.status for j in done[:2]] == ["failed", "done"]
     assert done[1].search_id == second.id
-    # The failed search stays due, so it is queued again for a retry.
-    assert (done[2].search_id, done[2].status) == (first.id, "queued")
 
 
 def test_failed_job_error_truncated(db_engine, db_session):
@@ -151,3 +149,23 @@ def test_configure_logging_silences_httpx():
     logging.getLogger("httpx").setLevel(logging.NOTSET)
     configure_logging()
     assert logging.getLogger("httpx").level == logging.WARNING
+
+
+def test_failed_check_backs_off_one_quick_interval(db_engine, db_session):
+    search = make_search(db_session, quick_interval_hours=4)
+    source = FakeSource()
+    source.error = SourceError("blocked")
+    f = factory(db_engine)
+
+    assert tick(f, source, FakeRouter(), settings(), NOW) is True
+    assert [j.status for j in jobs(db_session)] == ["failed"]
+
+    soon = NOW + timedelta(seconds=30)
+    assert tick(f, source, FakeRouter(), settings(), soon) is False
+    assert len(jobs(db_session)) == 1
+
+    source.error = None
+    later = NOW + timedelta(hours=4, seconds=1)
+    assert tick(f, source, FakeRouter(), settings(), later) is True
+    statuses = [(j.search_id, j.status) for j in jobs(db_session)]
+    assert statuses == [(search.id, "failed"), (search.id, "done")]

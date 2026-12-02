@@ -1,8 +1,28 @@
+# Every service drops all Linux capabilities and may not gain privileges
+# (setuid binaries etc.). Only the database adds back what its entrypoint
+# needs to fix data-directory ownership before switching to the postgres
+# user. Memory limits are sized for a 4 GB Raspberry Pi.
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
 services:
   db:
+    <<: *hardening
     image: postgres:17-alpine
     container_name: realtor-db
-    restart: unless-stopped
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 512m
+    pids_limit: 200
+    shm_size: 128m
     environment:
       POSTGRES_USER: realtor
       POSTGRES_DB: realtor
@@ -16,9 +36,14 @@ services:
       retries: 10
 
   api:
+    <<: *hardening
     build: backend
     container_name: realtor-api
-    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    mem_limit: 384m
+    pids_limit: 100
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://realtor:${POSTGRES_PASSWORD}@db:5432/realtor
@@ -32,10 +57,15 @@ services:
         condition: service_healthy
 
   worker:
+    <<: *hardening
     build: backend
     container_name: realtor-worker
-    restart: unless-stopped
     command: ["python", "-m", "realtor.worker"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    mem_limit: 768m
+    pids_limit: 100
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://realtor:${POSTGRES_PASSWORD}@db:5432/realtor
@@ -46,9 +76,15 @@ services:
         condition: service_healthy
 
   web:
+    <<: *hardening
     build: frontend
     container_name: realtor-web
-    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      # nginx-unprivileged keeps its pid file and request buffers in /tmp.
+      - /tmp:size=16m,mode=1777
+    mem_limit: 64m
+    pids_limit: 50
     ports:
       - "${PORT:-8095}:8080"
     networks:

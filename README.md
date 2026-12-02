@@ -114,12 +114,12 @@ Numeric criteria take two values, **ideal** and **still OK**:
 
 A home's **fit** is the importance-weighted average of its preference points, scaled to 0 to 100.
 
-When price is a preference or a dealbreaker and the listing has a price, the score instead combines two parts:
+When price is a preference or a dealbreaker, the score instead combines two parts:
 
 - **Fit (up to 98 points):** the fit above, scaled to 0 to 98.
-- **Price edge (up to 2 points):** a home priced under your reference earns a small bonus. The reference is your *ideal* price for a preference and your *still OK* price for a dealbreaker. The bonus grows in a straight line from 0 at the reference to the full 2 points at 20% or more under it; homes at or above the reference get none.
+- **Price edge (up to 2 points):** a home priced under your reference earns a small bonus (a home with no listed price earns none). The reference is your *ideal* price for a preference and your *still OK* price for a dealbreaker. The bonus grows in a straight line from 0 at the reference to the full 2 points at 20% or more under it; homes at or above the reference get none.
 
-When price is ignored, or a listing has no price, the score is simply the fit (0 to 100).
+When price is ignored, the score is simply the fit (0 to 100).
 
 So of two homes that meet your criteria equally well, the cheaper one scores slightly higher and is listed first (with price ignored they tie, and the cheaper one is still listed first). Scores are shown with one decimal place when they have one, so a small gap stays visible. Open a card to see the breakdown bars for each criterion and, when a home earns one, the price edge as its own line.
 
@@ -132,14 +132,14 @@ Listings are often incomplete, and the app never quietly drops a home for that:
 - **No preference has data:** the home is unscored and sorted last.
 - **A dealbreaker result is unknown:** the breakdown shows "couldn't verify", never a check mark. A check mark means the value is known and passes.
 
-## Results
-
-The results page has four tabs: New, All matches, Shortlist and Ruled out. Each tab lists homes best first, 10 per page, with Prev and Next under the list ("Page 2 of 7"). The map shows the current page's homes and your commute destinations. Switching tabs goes back to page 1; opening a card or changing its status keeps you on the same page.
-
 ### Estimates are labelled
 
 - Monthly payment is always shown as an estimate ("est."). It is built from your down payment, interest rate, loan term, property tax (the listing's figure if it has one, otherwise your rate), insurance, PMI when the down payment is under 20%, and the listing's HOA.
 - Commute times are estimates from ORS and are shown with `~` (for example `~24 min`). When rush-hour padding is applied to a drive time it is shown as `~31 min*`, and the `*` means "est., includes rush-hour padding". ORS does not model live or time-of-day traffic.
+
+## Results
+
+The results page has four tabs: New, All matches, Shortlist and Ruled out. Each tab lists homes best first, 10 per page, with Prev and Next under the list ("Page 2 of 7"). The map shows the current page's homes and your commute destinations. Switching tabs goes back to page 1; opening a card or changing its status keeps you on the same page, and the homes you changed keep their place in the list until you switch tabs, so the next page does not skip any.
 
 ## Checks and schedule
 
@@ -150,12 +150,12 @@ The app asks Realtor.com only for **for-sale listings in your locations**. Your 
 - **Check now:** runs a check immediately (a full sweep the first time, a quick check afterwards).
 - The first check of a new search does not notify you, since every home would be new.
 - A failed or blocked check changes nothing: no statuses are updated and nothing is marked off market. The error is shown in the search header and the check is retried later.
-- A home is marked off market only after **two full sweeps in a row** did not return it. Seeing it again in any check, quick or full, resets the count; quick checks never count as a miss.
-- Realtor.com returns at most 10,000 listings per location. If any location reaches that cap, the sweep is **partial**: it still adds and updates the homes it returned, but marks nothing off market (and logs a warning). Split a very large area into smaller locations to avoid this.
+- A home is marked off market only after **two full sweeps in a row** did not return it. Seeing it again in any check, quick or full, puts it back on the market and resets the count; quick checks never count as a miss.
+- A sweep is **partial** when homes may be missing from it: a location came within 200 of Realtor.com's 10,000-listing cap, a location returned nothing while others returned homes, or some listing records could not be read. A partial sweep still adds and updates the homes it returned, but marks nothing off market (and logs a warning). Split a very large area into smaller locations to stay under the cap.
 - A full sweep that returns no homes at all is treated as a likely block and fails, except right after a location change, when the new area may simply have nothing for sale.
 - Editing your criteria re-scores existing listings straight away. Commute times are cached and only recomputed when a destination or travel mode changes.
-- Changing a search's locations also starts a full sweep of the new area. Homes it adds are not announced as new, and homes that only dropped out because their area was removed are not called off market: they stop being tracked, except favorites and ruled-out homes, which stay as they are.
-- Locations cannot be changed while a check or re-score for that search is queued or running (a check for the old area could otherwise be mistaken for one of the new area). The edit page says so and lets you save once it finishes; other edits are always allowed.
+- Changing a search's locations also starts a full sweep of the new area. Homes it adds are not announced as new, and homes that only dropped out because their area was removed are not called off market: they stop being tracked, except favorites and ruled-out homes, which stay as they are. If that sweep comes back empty or partial, nothing is dropped yet; the next complete sweep finishes the change.
+- Locations cannot be changed while a check or re-score for that search is queued or running (a check for the old area could otherwise be mistaken for one of the new area). The edit page says so and lets you save once it finishes; other edits are always allowed. If the locations still change while a sweep runs, that sweep counts no misses and the next one handles the change as above.
 
 ## Development
 

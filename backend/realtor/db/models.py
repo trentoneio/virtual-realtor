@@ -203,6 +203,11 @@ class SearchListing(Base):
     out_of_area: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()
     )
+    # Consecutive full sweeps that did not return the home; it is off
+    # market from the second (see services.check). Reset when seen.
+    missed_sweeps: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
     passed: Mapped[bool] = mapped_column(Boolean, default=False)
     score: Mapped[float | None] = mapped_column(Float)
     breakdown: Mapped[list[Any]] = mapped_column(JSONB, default=list)

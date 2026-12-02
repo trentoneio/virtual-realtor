@@ -213,6 +213,8 @@ def _record_failure(
 
 
 _KEPT_STATUSES = (Status.favorited.value, Status.ruled_out.value)
+# A home is off market once this many full sweeps in a row missed it.
+OFF_MARKET_MISSES = 2
 
 
 def _mark_off_market(
@@ -221,18 +223,23 @@ def _mark_off_market(
     now: datetime,
     partial: bool,
 ) -> None:
-    """After a successful sweep: rows it did not return are off market.
+    """After a successful sweep: count misses, mark off market at two.
 
-    A partial sweep (a location hit the source's result cap) may have
-    missed homes that are still for sale, so it marks nothing.
+    A row is off market once OFF_MARKET_MISSES full sweeps in a row did
+    not return it, so one flaky sweep cannot hide a home. A partial
+    sweep (a location hit the source's result cap) may have missed
+    homes that are still for sale, so its misses do not count.
     """
     for listing_id, sl in rows.items():
         if listing_id in seen:
             sl.off_market = False
             sl.out_of_area = False
+            sl.missed_sweeps = 0
             sl.last_sweep_seen_at = now
         elif not sl.out_of_area and not partial:
-            sl.off_market = True
+            sl.missed_sweeps = (sl.missed_sweeps or 0) + 1
+            if sl.missed_sweeps >= OFF_MARKET_MISSES:
+                sl.off_market = True
 
 
 def _rebaseline(
@@ -320,6 +327,7 @@ def _apply_check(
                 status=Status.new.value,
                 resurfaced=False,
                 off_market=False,
+                missed_sweeps=0,
                 passed=False,
                 notified=False,
                 breakdown=[],
@@ -346,6 +354,7 @@ def _apply_check(
                 favorite_drops += 1
         if listing.price is not None:  # keep the last known price
             sl.last_price = listing.price
+        sl.missed_sweeps = 0  # seen by any check, quick or sweep
         fetched.append((sl, row))
 
     _score_rows(session, criteria, fetched, router, now)

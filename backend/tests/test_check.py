@@ -255,19 +255,72 @@ def test_sweep_marks_missing_off_market_and_back(db_session):
 
     source.listings = [make_listing("a")]
     check(db_session, search, "sweep", source, FakeRouter(), now=T1)
-
     b = row_for(db_session, search, "b")
+    assert b.off_market is False  # one miss is not enough
+    assert b.missed_sweeps == 1
+
+    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
     assert b.off_market is True
+    assert b.missed_sweeps == 2
     assert b.status == Status.favorited.value
     assert b.last_sweep_seen_at == T0
-    assert row_for(db_session, search, "a").last_sweep_seen_at == T1
+    assert row_for(db_session, search, "a").last_sweep_seen_at == T2
 
     source.listings = [make_listing("a"), make_listing("b")]
-    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
+    later = T2 + timedelta(days=1)
+    check(db_session, search, "sweep", source, FakeRouter(), now=later)
 
     db_session.refresh(b)
     assert b.off_market is False
-    assert b.last_sweep_seen_at == T2
+    assert b.missed_sweeps == 0
+    assert b.last_sweep_seen_at == later
+
+
+def test_misses_must_be_consecutive(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    for now, listings in [
+        (T1, ["a"]),
+        (T2, ["a", "b"]),
+        (T2 + timedelta(days=1), ["a"]),
+    ]:
+        source.listings = [make_listing(i) for i in listings]
+        check(db_session, search, "sweep", source, FakeRouter(), now=now)
+
+    b = row_for(db_session, search, "b")
+    assert (b.off_market, b.missed_sweeps) == (False, 1)
+
+
+def test_quick_checks_never_count_as_misses(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    source.listings = [make_listing("a")]
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+    check(db_session, search, "quick", source, FakeRouter(), now=T2)
+
+    b = row_for(db_session, search, "b")
+    assert (b.off_market, b.missed_sweeps) == (False, 1)
+
+
+def test_quick_check_sighting_resets_misses(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+    source.listings = [make_listing("a")]
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    source.listings = [make_listing("b")]
+    check(db_session, search, "quick", source, FakeRouter(), now=T2)
+    source.listings = [make_listing("a")]
+    later = T2 + timedelta(days=1)
+    check(db_session, search, "sweep", source, FakeRouter(), now=later)
+
+    b = row_for(db_session, search, "b")
+    assert (b.off_market, b.missed_sweeps) == (False, 1)
 
 
 def test_truncated_sweep_marks_nothing_off_market(db_session, caplog):
@@ -283,7 +336,7 @@ def test_truncated_sweep_marks_nothing_off_market(db_session, caplog):
         check(db_session, search, "sweep", source, FakeRouter(), now=later)
 
     b = row_for(db_session, search, "b")
-    assert b.off_market is False
+    assert (b.off_market, b.missed_sweeps) == (False, 0)  # never counted
     assert "partial" in caplog.text
     # Homes it did return are still added and updated.
     assert row_for(db_session, search, "c") is not None
@@ -380,8 +433,9 @@ def test_kept_row_seen_again_can_go_off_market(db_session):
     source.listings = [make_listing("new-area"), make_listing("fav")]
     check(db_session, search, "sweep", source, FakeRouter(), now=T2)
     source.listings = [make_listing("new-area")]
-    later = T2 + timedelta(days=1)
-    check(db_session, search, "sweep", source, FakeRouter(), now=later)
+    for days in (1, 2):
+        later = T2 + timedelta(days=days)
+        check(db_session, search, "sweep", source, FakeRouter(), now=later)
     assert row_for(db_session, search, "fav").off_market is True
 
 

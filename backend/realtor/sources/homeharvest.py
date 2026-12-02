@@ -13,9 +13,12 @@ from homeharvest.exceptions import (
 )
 
 from realtor.domain.listing import HomeType, Listing
-from realtor.sources.base import SourceBlocked, SourceError
+from realtor.sources.base import FetchResult, SourceBlocked, SourceError
 
 logger = logging.getLogger(__name__)
+
+# HomeHarvest's maximum (and default) `limit` per search in 2.1.0.
+RESULT_CAP = 10_000
 
 _STYLE_MAP = {
     "SINGLE_FAMILY": HomeType.house,
@@ -111,26 +114,37 @@ class HomeHarvestSource:
         delay_seconds: float,
         scrape: Callable[..., pd.DataFrame] = homeharvest.scrape_property,
         sleep: Callable[[float], None] = time.sleep,
+        result_cap: int = RESULT_CAP,
     ):
         self._delay = delay_seconds
         self._scrape = scrape
         self._sleep = sleep
+        self._cap = result_cap
 
     def fetch(
         self, locations: list[str], updated_in_past_hours: int | None
-    ) -> list[Listing]:
+    ) -> FetchResult:
         seen: dict[str, Listing] = {}
+        truncated: list[str] = []
         for i, location in enumerate(locations):
             if i > 0:
                 self._sleep(self._delay)
-            for listing in self._listings(location, updated_in_past_hours):
+            rows = self._scrape_one(location, updated_in_past_hours)
+            if len(rows) >= self._cap:
+                logger.warning(
+                    "%s: %d results reached the source's cap; "
+                    "some homes may be missing",
+                    location,
+                    len(rows),
+                )
+                truncated.append(location)
+            for listing in self._listings(location, rows):
                 if listing.source_id not in seen:
                     seen[listing.source_id] = listing
-        return list(seen.values())
+        return FetchResult(seen.values(), truncated)
 
-    def _listings(self, location: str, hours: int | None) -> list[Listing]:
+    def _listings(self, location: str, rows: list[dict]) -> list[Listing]:
         """Map rows; skip a malformed one, but fail if every row is bad."""
-        rows = self._scrape_one(location, hours)
         listings: list[Listing] = []
         bad = 0
         for row in rows:
@@ -155,6 +169,7 @@ class HomeHarvestSource:
             "location": location,
             "listing_type": "for_sale",
             "parallel": False,
+            "limit": self._cap,
         }
         if hours is not None:
             kwargs["updated_in_past_hours"] = hours

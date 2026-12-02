@@ -15,7 +15,7 @@ from realtor.domain.statuses import Status
 from realtor.routing.base import GeoPoint, RoutingError
 from realtor.routing.ors import OrsProvider
 from realtor.services.check import commute_display, rescore_search, run_check
-from realtor.sources.base import SourceBlocked, SourceError
+from realtor.sources.base import FetchResult, SourceBlocked, SourceError
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 T1 = T0 + timedelta(hours=4)
@@ -80,6 +80,7 @@ def make_search(session, **kwargs) -> Search:
 class FakeSource:
     def __init__(self, listings: list[Listing] | None = None):
         self.listings = listings or []
+        self.truncated: list[str] = []
         self.error: Exception | None = None
         self.calls: list[tuple[list[str], int | None]] = []
 
@@ -87,7 +88,7 @@ class FakeSource:
         self.calls.append((locations, updated_in_past_hours))
         if self.error is not None:
             raise self.error
-        return list(self.listings)
+        return FetchResult(self.listings, self.truncated)
 
 
 class FakeRouter:
@@ -267,6 +268,29 @@ def test_sweep_marks_missing_off_market_and_back(db_session):
     db_session.refresh(b)
     assert b.off_market is False
     assert b.last_sweep_seen_at == T2
+
+
+def test_truncated_sweep_marks_nothing_off_market(db_session, caplog):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a"), make_listing("b")])
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    source.listings = [make_listing("a", price=390_000), make_listing("c")]
+    source.truncated = ["Springfield, IL"]
+    later = T1 + timedelta(days=1)
+    with caplog.at_level("WARNING"):
+        check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+        check(db_session, search, "sweep", source, FakeRouter(), now=later)
+
+    b = row_for(db_session, search, "b")
+    assert b.off_market is False
+    assert "partial" in caplog.text
+    # Homes it did return are still added and updated.
+    assert row_for(db_session, search, "c") is not None
+    assert row_for(db_session, search, "a").last_price == 390_000
+    assert row_for(db_session, search, "a").last_sweep_seen_at == later
+    db_session.refresh(search)
+    assert search.last_sweep_at == later and search.last_error is None
 
 
 def _rebaseline_setup(db_session):

@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session, selectinload
 
 from realtor.db.models import CommuteCache, ListingRow, Search, SearchListing
 from realtor.domain.criteria import Commute, Criteria, TravelMode
-from realtor.domain.listing import Listing
 from realtor.domain.payment import estimate_payment
 from realtor.domain.schedule import quick_window_hours
 from realtor.domain.scoring import passes_known_dealbreakers, score_listing
@@ -19,7 +18,12 @@ from realtor.domain.statuses import Status, apply_price
 from realtor.notify.base import Notifier, Summary
 from realtor.notify.summary import build_summary
 from realtor.routing.base import GeoPoint, RoutingError, RoutingProvider
-from realtor.sources.base import ListingSource, SourceBlocked, SourceError
+from realtor.sources.base import (
+    FetchResult,
+    ListingSource,
+    SourceBlocked,
+    SourceError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -212,15 +216,22 @@ _KEPT_STATUSES = (Status.favorited.value, Status.ruled_out.value)
 
 
 def _mark_off_market(
-    rows: dict[int, SearchListing], seen: set[int], now: datetime
+    rows: dict[int, SearchListing],
+    seen: set[int],
+    now: datetime,
+    partial: bool,
 ) -> None:
-    """After a successful sweep: rows it did not return are off market."""
+    """After a successful sweep: rows it did not return are off market.
+
+    A partial sweep (a location hit the source's result cap) may have
+    missed homes that are still for sale, so it marks nothing.
+    """
     for listing_id, sl in rows.items():
         if listing_id in seen:
             sl.off_market = False
             sl.out_of_area = False
             sl.last_sweep_seen_at = now
-        elif not sl.out_of_area:
+        elif not sl.out_of_area and not partial:
             sl.off_market = True
 
 
@@ -278,7 +289,7 @@ def _apply_check(
     search: Search,
     criteria: Criteria,
     kind: Literal["quick", "sweep"],
-    listings: list[Listing],
+    listings: FetchResult,
     router: RoutingProvider,
     notifiers: list[Notifier],
     base_url: str,
@@ -348,7 +359,15 @@ def _apply_check(
             if _locations_unchanged(session, search_id, criteria.locations):
                 search.rebaseline_pending = False
         else:
-            _mark_off_market(rows_by_listing, seen, now)
+            partial = bool(listings.truncated)
+            if partial:
+                logger.warning(
+                    "sweep of search %d is partial (result cap reached for "
+                    "%s): no home is marked off market",
+                    search_id,
+                    ", ".join(listings.truncated),
+                )
+            _mark_off_market(rows_by_listing, seen, now, partial)
 
     new_matches = [
         rows_by_listing[i]

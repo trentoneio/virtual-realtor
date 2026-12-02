@@ -12,7 +12,7 @@ from homeharvest.exceptions import (
 )
 
 from realtor.domain.listing import HomeType, Listing
-from realtor.sources.base import SourceBlocked, SourceError
+from realtor.sources.base import FetchResult, SourceBlocked, SourceError
 from realtor.sources.homeharvest import HomeHarvestSource, to_listing
 
 FIXTURE = Path(__file__).parent / "fixtures" / "homeharvest_sample.json"
@@ -165,11 +165,13 @@ def test_passes_recency_window(records):
         "listing_type": "for_sale",
         "updated_in_past_hours": 4,
         "parallel": False,
+        "limit": 10_000,
     }
     assert calls[1] == {
         "location": "Boise, ID",
         "listing_type": "for_sale",
         "parallel": False,
+        "limit": 10_000,
     }
 
 
@@ -258,3 +260,27 @@ def test_every_record_bad_raises_source_error(records, monkeypatch):
     source = HomeHarvestSource(0, scrape=fake_scrape(records), sleep=lambda s: None)
     with pytest.raises(SourceError):
         source.fetch(["Boise, ID"], None)
+
+
+def test_result_at_cap_marks_location_truncated(records, caplog):
+    def scrape(location, **kwargs):
+        rows = records[:3] if location == "Boise, ID" else records[3:4]
+        return pd.DataFrame(rows)
+
+    source = HomeHarvestSource(
+        0, scrape=scrape, sleep=lambda s: None, result_cap=3
+    )
+    with caplog.at_level("WARNING"):
+        result = source.fetch(["Boise, ID", "Meridian, ID"], None)
+
+    assert isinstance(result, FetchResult)
+    assert result.truncated == ["Boise, ID"]
+    assert len(result) == 4  # homes are still returned
+    assert "Boise, ID" in caplog.text and "cap" in caplog.text
+
+
+def test_result_below_cap_is_complete(records):
+    source = HomeHarvestSource(
+        0, scrape=fake_scrape(records[:2]), sleep=lambda s: None, result_cap=3
+    )
+    assert source.fetch(["Boise, ID"], None).truncated == []

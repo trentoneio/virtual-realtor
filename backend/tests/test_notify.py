@@ -117,3 +117,24 @@ def test_notifiers_for_selects_channels():
     assert kinds == [NtfyNotifier, EmailNotifier]
     assert [type(n) for n in notifiers_for("t", "a@b.com", off)] == [NtfyNotifier]
     assert [type(n) for n in notifiers_for(None, "a@b.com", on)] == [EmailNotifier]
+
+
+@pytest.mark.parametrize("status", [200, 500])
+def test_ntfy_closes_its_client(monkeypatch, status):
+    closed = []
+    real_close = httpx.Client.close
+
+    def close(self):
+        closed.append(self)
+        real_close(self)
+
+    monkeypatch.setattr(httpx.Client, "close", close)
+    with respx.mock:
+        respx.post("https://ntfy.example/").mock(return_value=httpx.Response(status))
+        try:
+            NtfyNotifier("https://ntfy.example", "t").send(
+                Summary("t", "m", "http://x")
+            )
+        except RuntimeError:
+            pass
+    assert len(closed) == 1

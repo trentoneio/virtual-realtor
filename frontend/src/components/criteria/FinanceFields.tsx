@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Finance } from "../../types";
 import NumberField from "./NumberField";
 
@@ -8,7 +9,10 @@ interface Props {
 }
 
 export default function FinanceFields({ value, onChange, error }: Props) {
-  const asPercent = value.down_payment_percent !== null;
+  // Explicit so that clearing the field to retype doesn't flip the mode.
+  const [asPercent, setAsPercent] = useState(
+    value.down_payment_amount === null,
+  );
   const set = (p: Partial<Finance>) => onChange({ ...value, ...p });
   const req = (n: number | null) => n ?? 0;
   return (
@@ -19,11 +23,15 @@ export default function FinanceFields({ value, onChange, error }: Props) {
           <select
             aria-label="Down payment type"
             value={asPercent ? "percent" : "amount"}
-            onChange={(e) =>
-              e.target.value === "percent"
-                ? set({ down_payment_percent: 20, down_payment_amount: null })
-                : set({ down_payment_amount: 0, down_payment_percent: null })
-            }
+            onChange={(e) => {
+              const percent = e.target.value === "percent";
+              setAsPercent(percent);
+              set(
+                percent
+                  ? { down_payment_percent: 20, down_payment_amount: null }
+                  : { down_payment_amount: 0, down_payment_percent: null },
+              );
+            }}
           >
             <option value="percent">Percent of price</option>
             <option value="amount">Dollar amount</option>

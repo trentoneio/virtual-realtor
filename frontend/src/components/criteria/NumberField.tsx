@@ -23,6 +23,7 @@ export default function NumberField({
         <span>{label}</span>
         <input
           type="number"
+          aria-label={label}
           min={min}
           step={step}
           value={value ?? ""}

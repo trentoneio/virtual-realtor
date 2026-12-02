@@ -131,7 +131,7 @@ class ListingsOut(BaseModel):
     listings: list[ListingOut]  # the requested page only
     page: int  # 1-based; a page past the end is clamped to the last
     page_size: int
-    total: int  # homes in the requested tab
+    total: int  # homes in the requested tab, plus any kept ones
 
 
 class StatusIn(BaseModel):

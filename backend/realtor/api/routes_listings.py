@@ -107,10 +107,17 @@ def list_listings(
     tab: Tab = "new",
     page: int = Query(1, ge=1),
     page_size: int = Query(PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    keep: str = Query("", pattern=r"^(\d+(,\d+)*)?$"),
     session: Session = Depends(get_session),
     now: datetime = Depends(get_now),
 ):
-    """One page of a tab, best first; a page past the end is the last."""
+    """One page of a tab, best first; a page past the end is the last.
+
+    `keep` lists homes (comma-separated ids) whose status the client
+    changed while viewing this tab: they stay in its list and total as
+    if they still matched, so later pages do not shift. The tab counts
+    stay true.
+    """
     _get_or_404(session, search_id)
     rows = session.scalars(
         select(SearchListing)
@@ -118,7 +125,11 @@ def list_listings(
         .options(joinedload(SearchListing.listing))
     ).all()
     counts = TabCounts(**{t: sum(_in_tab(r, t) for r in rows) for t in TABS})
-    shown = sorted((r for r in rows if _in_tab(r, tab)), key=_sort_key)
+    kept = {int(i) for i in keep.split(",") if i}
+    shown = sorted(
+        (r for r in rows if _in_tab(r, tab) or r.listing_id in kept),
+        key=_sort_key,
+    )
     last_page = max(1, -(-len(shown) // page_size))
     page = min(page, last_page)
     start = (page - 1) * page_size

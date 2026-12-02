@@ -102,10 +102,11 @@ export const api = {
     request<GeocodeOut>("POST", "/api/geocode", { address }),
   checkNow: (id: number) =>
     request<CheckOut>("POST", `/api/searches/${id}/check`),
-  listListings: (id: number, tab: Tab, page = 1) =>
+  listListings: (id: number, tab: Tab, page = 1, keep: number[] = []) =>
     request<ListingsOut>(
       "GET",
-      `/api/searches/${id}/listings?tab=${tab}&page=${page}&page_size=${PAGE_SIZE}`,
+      `/api/searches/${id}/listings?tab=${tab}&page=${page}&page_size=${PAGE_SIZE}` +
+        (keep.length ? `&keep=${keep.join(",")}` : ""),
     ),
   setListingStatus: (id: number, listingId: number, status: SettableStatus) =>
     request<ListingOut>(
@@ -181,10 +182,20 @@ export function useCheckNow(id: number) {
   });
 }
 
-export const useListings = (id: number, tab: Tab, page: number) =>
+/**
+ * `keep`: homes whose status changed on this tab; the API keeps them in
+ * the list so pages do not shift. It is left out of the key on purpose:
+ * adding an id must not refetch (and reshuffle) the page on screen.
+ */
+export const useListings = (
+  id: number,
+  tab: Tab,
+  page: number,
+  keep: number[] = [],
+) =>
   useQuery({
     queryKey: keys.listings(id, tab, page),
-    queryFn: () => api.listListings(id, tab, page),
+    queryFn: () => api.listListings(id, tab, page, keep),
   });
 
 function inTab(l: ListingOut, tab: Tab): boolean {
@@ -220,7 +231,7 @@ export function useSetListingStatus(id: number, tab: Tab, page: number) {
         return {
           ...old,
           counts,
-          total: counts[tab],
+          // The changed home stays in this tab's list (see `keep`).
           listings: old.listings.map((l) =>
             l.listing_id === updated.listing_id ? updated : l,
           ),

@@ -33,10 +33,12 @@ export default function ResultsPage() {
   const id = Number(useParams().id);
   const [tab, setTab] = useState<Tab>("new");
   const [page, setPage] = useState(1);
+  // Homes whose status changed on this tab: kept in place (see useListings).
+  const [kept, setKept] = useState<number[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const search = useSearch(id);
-  const listings = useListings(id, tab, page);
+  const listings = useListings(id, tab, page, kept);
   const setStatus = useSetListingStatus(id, tab, page);
   const markSeen = useMarkAllSeen(id);
   const checkNow = useCheckNow(id);
@@ -89,6 +91,7 @@ export default function ResultsPage() {
               onClick={() => {
                 setTab(t);
                 setPage(1);
+                setKept([]);
                 setSelectedId(null);
               }}
             >
@@ -133,7 +136,10 @@ export default function ResultsPage() {
             <button
               className="btn"
               disabled={markSeen.isPending}
-              onClick={() => markSeen.mutate()}
+              onClick={() => {
+                setKept([]);
+                markSeen.mutate();
+              }}
             >
               Mark all seen
             </button>
@@ -149,9 +155,12 @@ export default function ResultsPage() {
               listing={l}
               selected={l.listing_id === selectedId}
               onSelect={() => setSelectedId(l.listing_id)}
-              onStatus={(status) =>
-                setStatus.mutateAsync({ listingId: l.listing_id, status })
-              }
+              onStatus={(status) => {
+                setKept((k) =>
+                  k.includes(l.listing_id) ? k : [...k, l.listing_id],
+                );
+                return setStatus.mutateAsync({ listingId: l.listing_id, status });
+              }}
             />
           ))}
           {pages > 1 && (

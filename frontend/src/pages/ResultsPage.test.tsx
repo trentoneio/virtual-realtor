@@ -71,7 +71,8 @@ function fakeFetch(path: string, init?: RequestInit) {
         master.filter((m) => inTab(m, t)).length,
       ]),
     );
-    const shown = master.filter((m) => inTab(m, tab));
+    const keep = (path.match(/keep=([\d,]+)/)?.[1] ?? "").split(",").map(Number);
+    const shown = master.filter((m) => inTab(m, tab) || keep.includes(m.listing_id));
     const size = Number(path.match(/page_size=(\d+)/)?.[1] ?? 10);
     const last = Math.max(1, Math.ceil(shown.length / size));
     const page = Math.min(Number(path.match(/[?&]page=(\d+)/)?.[1] ?? 1), last);
@@ -247,6 +248,30 @@ describe("ResultsPage", () => {
       expect(screen.getByText("12 Main St")).toBeInTheDocument();
       expect(screen.getByText("11 Main St")).toBeInTheDocument();
       expect(screen.getByText("✕ Rule out")).toBeInTheDocument();
+    });
+
+    it("does not skip homes after opening new cards", async () => {
+      renderPage();
+      fireEvent.click(await screen.findByText("1 Main St"));
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "New (24)" })).toBeInTheDocument(),
+      );
+      fireEvent.click(await screen.findByText("2 Main St"));
+      await waitFor(() =>
+        expect(screen.getByRole("tab", { name: "New (23)" })).toBeInTheDocument(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(await screen.findByText("11 Main St")).toBeInTheDocument();
+      expect(screen.getByTestId("map")).toHaveTextContent(ids(11, 20));
+      expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+      expect(calls).toContain(
+        "GET /api/searches/1/listings?tab=new&page=2&page_size=10&keep=1,2",
+      );
+
+      // A tab switch forgets the kept homes.
+      fireEvent.click(screen.getByRole("tab", { name: /All matches/ }));
+      await screen.findByText("Page 1 of 3");
+      expect(calls).toContain("GET /api/searches/1/listings?tab=all&page=1&page_size=10");
     });
 
     it("hides the pager when everything fits on one page", async () => {

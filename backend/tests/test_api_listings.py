@@ -334,3 +334,50 @@ def test_empty_tab_page(client, db_session, search):
 @pytest.mark.parametrize("params", ["page=0", "page_size=0", "page_size=51"])
 def test_bad_paging_rejected(client, db_session, search, params):
     assert client.get(f"{url(search, 'all')}&{params}").status_code == 422
+
+
+def test_kept_homes_hold_their_place_in_the_tab(client, db_session, search):
+    lids = [add(db_session, search, n, score=float(100 - n)) for n in range(1, 16)]
+    # The client opened homes 1 and 2 (now seen) on New's first page.
+    for lid in lids[:2]:
+        sl = db_session.get(SearchListing, (search.id, lid))
+        sl.status = "seen"
+    db_session.commit()
+    keep = f"{lids[0]},{lids[1]}"
+
+    second = page(client, search, tab="new", page=2, keep=keep)
+    # Offsets do not shift: page 2 still starts at the 11th home.
+    assert [h["listing_id"] for h in second["listings"]] == lids[10:]
+    assert second["total"] == 15
+    assert second["counts"]["new"] == 13  # header counts stay true
+
+    first = page(client, search, tab="new", keep=keep)
+    assert [h["listing_id"] for h in first["listings"]] == lids[:10]
+    assert first["listings"][0]["status"] == "seen"
+
+    # Without keep they drop out as before.
+    plain = page(client, search, tab="new", page=2)
+    assert [h["listing_id"] for h in plain["listings"]] == lids[12:]
+
+
+def test_keep_holds_a_ruled_out_home_on_all(client, db_session, search):
+    out = add(db_session, search, 1, score=90, status="ruled_out")
+    other = add(db_session, search, 2, score=80)
+    data = page(client, search, tab="all", keep=str(out))
+    assert [h["listing_id"] for h in data["listings"]] == [out, other]
+    assert data["total"] == 2 and data["counts"]["all"] == 1
+
+
+def test_keep_ignores_homes_of_other_searches(client, db_session, search):
+    other = Search(name="Other", criteria={"locations": ["Boise, ID"]})
+    db_session.add(other)
+    db_session.commit()
+    foreign = add(db_session, other, 9, score=99)
+    mine = add(db_session, search, 1, score=50)
+    data = page(client, search, tab="new", keep=str(foreign))
+    assert [h["listing_id"] for h in data["listings"]] == [mine]
+
+
+def test_bad_keep_rejected(client, db_session, search):
+    resp = client.get(f"{url(search, 'new')}&keep=1,x")
+    assert resp.status_code == 422

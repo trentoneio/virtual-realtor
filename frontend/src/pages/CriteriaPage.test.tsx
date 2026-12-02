@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultSearch } from "../components/criteria/defaults";
+import type { SearchOut } from "../types";
 import CriteriaPage from "./CriteriaPage";
 
 function renderPage() {
@@ -103,5 +105,96 @@ describe("CriteriaPage", () => {
     const [url, init] = fn.mock.calls[0];
     expect(url).toBe("/api/searches");
     expect(JSON.parse(init.body).criteria.locations).toEqual(["Boise, ID"]);
+  });
+});
+
+describe("CriteriaPage edit mode", () => {
+  it("round-trips an existing search when only the name changes", async () => {
+    const base = defaultSearch();
+    const existing: SearchOut = {
+      ...base,
+      id: 5,
+      name: "Old name",
+      ntfy_topic: "homes",
+      email_to: "me@example.com",
+      price_drop_threshold: 5000,
+      criteria: {
+        ...base.criteria,
+        locations: ["Boise, ID", "Boise, ID"],
+        stories: {
+          mode: "preference",
+          importance: 2,
+          ideal: 2,
+          still_ok: 1,
+          direction: "higher",
+        },
+        keywords: [{ keyword: "basement", mode: "preference", importance: 4 }],
+        commutes: [
+          {
+            label: "Office",
+            address: "1 Main St",
+            lat: 43.6,
+            lon: -116.2,
+            travel_mode: "cycle",
+            arrival_time: "08:30:00",
+            criterion: {
+              mode: "dealbreaker",
+              importance: 3,
+              ideal: null,
+              still_ok: 30,
+              direction: "lower",
+            },
+          },
+        ],
+      },
+      last_quick_at: null,
+      last_sweep_at: null,
+      next_check_at: "2026-12-01T00:00:00Z",
+      last_error: null,
+      check_running: false,
+    };
+    const fn = vi.fn((_url: string, _init?: RequestInit) =>
+      Promise.resolve(
+        new Response(JSON.stringify(existing), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fn);
+    const qc = new QueryClient({
+      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/searches/5/edit"]}>
+          <Routes>
+            <Route path="/searches/:id/edit" element={<CriteriaPage />} />
+            <Route path="/searches/:id" element={<p>Results page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const name = await screen.findByLabelText("Search name");
+    expect(name).toHaveValue("Old name");
+    fireEvent.change(name, { target: { value: "New name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Results page")).toBeInTheDocument();
+
+    const put = fn.mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(put[0]).toBe("/api/searches/5");
+    const sent = JSON.parse(put[1]!.body as string);
+    const expected: Record<string, unknown> = { ...existing };
+    for (const k of [
+      "id",
+      "last_quick_at",
+      "last_sweep_at",
+      "next_check_at",
+      "last_error",
+      "check_running",
+    ]) {
+      delete expected[k];
+    }
+    expect(sent).toEqual({ ...expected, name: "New name" });
   });
 });

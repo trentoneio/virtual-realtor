@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+
+# Local data / secrets (never commit the live database, keys or personal addresses)
+data/
+.env
+*.db
+*.sqlite3
+
+# Internal planning documents — local only, not part of the public repo
+docs/superpowers/
+.superpowers/
+PLAN.md
+SESSION_LOG.md
+
+# Docker build artifacts kept locally only
+.docker/
+
+# Git worktrees
+.worktrees/

@@ -19,14 +19,17 @@ It runs on a Raspberry Pi (or any Docker host) on your home network. Everything 
 
 ## Architecture
 
-Four services, run by Docker Compose:
+Four services, plus a one-shot helper, run by Docker Compose:
 
 | Service (container) | What it is |
 |----------|------------|
 | `db` (`realtor-db`) | PostgreSQL 17. Data is stored under `./data/postgres`. |
-| `api` (`realtor-api`) | FastAPI JSON API: login, searches and criteria, listings with scores, statuses, "Check now". It never scrapes or routes itself. Runs database migrations on start. The login file lives in the `auth` Docker volume. |
+| `api` (`realtor-api`) | FastAPI JSON API: login, searches and criteria, listings with scores, statuses, "Check now". It never scrapes or routes itself. Runs database migrations on start. The login file is stored under `./data/auth`. |
 | `worker` (`realtor-worker`) | Same image as `api` with a different entrypoint. Runs the scheduler and the check pipeline: fetch listings, filter, compute commutes, score, update statuses, notify. Picks up jobs from a table in Postgres. |
 | `web` (`realtor-web`) | React app built to static files and served by unprivileged nginx, which also proxies `/api` to the API. Port 8080 is the LAN listener and the only published port (default 8095 on the host). Port 8081 is the Cloudflare tunnel listener: never published, reachable only over the `realtor-proxy` network, where `web` is the only service. |
+| `init` (`realtor-init`) | Runs once at each start and exits: makes `./data/auth` owned by the api's user (uid 10001), because Docker creates a missing folder as root. No network, only the chown/chmod capabilities. |
+
+Everything that must survive lives under `./data/` on the host (`./data/postgres` and `./data/auth`), so `docker compose down -v` or rebuilding the images loses nothing.
 
 Listings come from [HomeHarvest](https://github.com/Bunsly/HomeHarvest) (which reads Realtor.com). Routing and address lookup use the hosted [OpenRouteService](https://openrouteservice.org) (ORS) free tier. The listing source, routing provider and notifier are separate interfaces so they can be swapped later.
 
@@ -87,10 +90,10 @@ One shared login for the household. It is switched on in `.env`, not in the app,
 
 Sign-ins last 30 days per browser; **Sign out** is in the header. After 5 wrong passwords (or setup codes) from one address, each further try has to wait a little longer, and after 10 that address is locked out for 15 minutes.
 
-Only an argon2id hash of the password is stored, in `/data/auth/user.json` inside the `auth` volume. There is no password change in the app. **Forgot the password, or want to change it?** Delete the login file and restart the api; everyone is signed out, and a new setup code is printed:
+Only an argon2id hash of the password is stored, in `data/auth/user.json` in the project folder. There is no password change in the app. **Forgot the password, or want to change it?** On the Pi, in the project folder, delete the login file and restart the api; everyone is signed out, and a new setup code is printed. The folder belongs to the api's user (uid 10001), so you will probably need `sudo`:
 
 ```sh
-docker exec realtor-api rm /data/auth/user.json
+sudo rm data/auth/user.json
 docker restart realtor-api
 docker logs realtor-api 2>&1 | grep "setup code"
 ```
@@ -163,7 +166,7 @@ git pull
 docker compose up -d --build
 ```
 
-Migrations run automatically. Your data is in `./data/`; back that directory up to keep your searches and statuses. The login file is in the `auth` Docker volume; you don't need to back it up (if it is lost, create the login again).
+Migrations run automatically. Your data is in `./data/`; back that directory up to keep your searches and statuses. This includes the login file in `./data/auth` (if it is lost, just create the login again). Some files there are owned by the containers' users, so copy with `sudo`.
 
 Upgrading from a version before the login and hardening changes: the containers are now named `realtor-*`, and `web` listens on 8080 (LAN, published as `PORT`) and 8081 (tunnel) inside the container. Run `docker compose up -d --build` as usual.
 
@@ -173,7 +176,7 @@ What the defaults protect against:
 
 - **Strangers on the internet** (with `AUTH_ENABLED=true`): every `/api` call needs a session. Passwords are stored only as argon2id hashes, guessing is slowed per visitor and locked out after 10 failures, and nginx rate-limits the sign-in and setup endpoints. The account can only be created with a setup code from the Pi's logs.
 - **Cross-site tricks:** the session cookie is `HttpOnly` and `SameSite=Lax` (and `Secure` over HTTPS), and state-changing requests must be JSON or carry an `X-Requested-With` header, which other sites cannot send. A strict Content-Security-Policy, `frame-ancestors 'none'`, `nosniff` and `no-referrer` headers are set.
-- **Breaking out to the Pi:** every container runs as a non-root user (the database switches to `postgres` after start-up), drops all Linux capabilities (the database keeps only the few its entrypoint needs to set up its data folder), cannot gain new privileges, and the api, worker and web have read-only filesystems. No container gets the Docker socket or privileged mode. The database and api are not published; only the web port is, and only `realtor-web` is on the tunnel's network.
+- **Breaking out to the Pi:** every long-running container runs as a non-root user (the database switches to `postgres` after start-up; the one-shot `init` runs as root with no network and only the chown/chmod capabilities), drops all Linux capabilities (the database keeps only the few its entrypoint needs to set up its data folder), cannot gain new privileges, and the api, worker and web have read-only filesystems. No container gets the Docker socket or privileged mode. The database and api are not published; only the web port is, and only `realtor-web` is on the tunnel's network.
 - **Resource abuse:** request bodies are capped at 64 KB, upstream timeouts are set, and containers have process-count and memory limits.
 
 What they don't protect against:

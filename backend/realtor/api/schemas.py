@@ -1,0 +1,38 @@
+from datetime import datetime
+
+from pydantic import BaseModel, Field, field_validator
+
+from realtor.domain.criteria import Criteria
+from realtor.domain.schedule import MIN_QUICK_HOURS, MIN_SWEEP_HOURS
+
+
+class SearchIn(BaseModel):
+    name: str = Field(min_length=1)
+    criteria: Criteria
+    quick_interval_hours: int = Field(default=4, ge=MIN_QUICK_HOURS)
+    sweep_interval_hours: int = Field(default=24, ge=MIN_SWEEP_HOURS)
+    ntfy_topic: str | None = None
+    email_to: str | None = None
+    price_drop_threshold: int = Field(default=0, ge=0)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("name must not be blank")
+        return v
+
+    @field_validator("ntfy_topic", "email_to")
+    @classmethod
+    def _blank_to_none(cls, v: str | None) -> str | None:
+        return (v.strip() if v else v) or None
+
+
+class SearchOut(SearchIn):
+    id: int
+    last_quick_at: datetime | None
+    last_sweep_at: datetime | None
+    next_check_at: datetime
+    last_error: str | None
+    check_running: bool

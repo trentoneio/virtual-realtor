@@ -281,9 +281,9 @@ def test_result_near_cap_marks_sweep_incomplete(records, caplog):
         result = source.fetch(["Boise, ID", "Meridian, ID"], None)
 
     assert isinstance(result, FetchResult)
-    assert result.incomplete == ["Boise, ID: result cap reached"]
+    assert result.incomplete == [("Boise, ID", "result limit reached")]
     assert len(result) == 4  # homes are still returned
-    assert "Boise, ID" in caplog.text and "cap" in caplog.text
+    assert "Boise, ID: result limit reached" in caplog.text
 
 
 def test_result_below_cap_margin_is_complete(records):
@@ -301,7 +301,7 @@ def test_empty_location_beside_others_marks_incomplete(records, caplog):
     )
     with caplog.at_level("WARNING"):
         result = source.fetch(["Boise, ID", "Meridian, ID"], None)
-    assert result.incomplete == ["Meridian, ID: no results"]
+    assert result.incomplete == [("Meridian, ID", "no homes returned")]
     assert len(result) == 2
     assert "Meridian, ID" in caplog.text
 
@@ -332,7 +332,7 @@ def test_malformed_record_marks_incomplete(records, monkeypatch):
     )
     result = source.fetch(["Boise, ID"], None)
     assert len(result) == 2
-    assert result.incomplete == ["Boise, ID: 1 record(s) skipped"]
+    assert result.incomplete == [("Boise, ID", "1 listing(s) unreadable")]
 
 
 def test_record_without_id_marks_incomplete(records):
@@ -340,7 +340,7 @@ def test_record_without_id_marks_incomplete(records):
     source = HomeHarvestSource(0, scrape=fake_scrape(rows), sleep=lambda s: None)
     result = source.fetch(["Boise, ID"], None)
     assert len(result) == 1
-    assert result.incomplete == ["Boise, ID: 1 record(s) skipped"]
+    assert result.incomplete == [("Boise, ID", "1 listing(s) unreadable")]
 
 
 def test_clean_fetch_is_complete(records):

@@ -292,6 +292,18 @@ def _rebaseline(
     return finished
 
 
+def _describe(incomplete: list[tuple[str, str]]) -> str:
+    return "; ".join(f"{location}: {reason}" for location, reason in incomplete)
+
+
+def incomplete_warning(incomplete: list[tuple[str, str]]) -> str | None:
+    """The search's warning for an incomplete sweep, or None."""
+    if not incomplete:
+        return None
+    areas = "; ".join(f"{location} ({reason})" for location, reason in incomplete)
+    return f"Some areas returned incomplete results: {areas}"
+
+
 def _locations_unchanged(
     session: Session, search_id: int, fetched: list[str]
 ) -> bool:
@@ -414,7 +426,7 @@ def _apply_check(
                     "re-baseline of search %d on a partial result (%s): "
                     "no misses counted",
                     search_id,
-                    "; ".join(listings.incomplete) or "no homes returned",
+                    _describe(listings.incomplete) or "no homes returned",
                 )
             if _rebaseline(
                 session,
@@ -432,7 +444,7 @@ def _apply_check(
                     "sweep of search %d is partial (%s): no home is "
                     "marked off market",
                     search_id,
-                    "; ".join(listings.incomplete),
+                    _describe(listings.incomplete),
                 )
             _mark_off_market(rows_by_listing, seen, now, partial)
 
@@ -468,6 +480,7 @@ def _apply_check(
     search.last_quick_at = now
     if kind == "sweep":
         search.last_sweep_at = now
+        search.last_warning = incomplete_warning(listings.incomplete)
     search.last_error = None
     search.last_error_at = None
     session.commit()

@@ -115,6 +115,7 @@ beforeEach(() => {
     last_sweep_at: null,
     next_check_at: "2030-01-01T00:00:00Z",
     last_error: null,
+    last_warning: null,
     check_running: false,
   } as SearchOut;
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
@@ -159,6 +160,18 @@ describe("ResultsPage", () => {
     search.last_error = "Last check failed: timed out";
     renderPage();
     expect(await screen.findByText("Last check failed: timed out")).toBeInTheDocument();
+  });
+
+  it("shows an incomplete-sweep warning as a muted note", async () => {
+    search.last_warning =
+      "Some areas returned incomplete results: Boise, ID (no homes returned)";
+    renderPage();
+    const note = await screen.findByText(
+      "⚠ Some areas returned incomplete results: Boise, ID (no homes returned)",
+    );
+    expect(note).toHaveClass("muted");
+    expect(note).not.toHaveClass("error");
+    expect(note).not.toHaveClass("warn");
   });
 
   it("shows the new-tab empty state", async () => {

@@ -80,7 +80,7 @@ def make_search(session, **kwargs) -> Search:
 class FakeSource:
     def __init__(self, listings: list[Listing] | None = None):
         self.listings = listings or []
-        self.incomplete: list[str] = []
+        self.incomplete: list[tuple[str, str]] = []
         # source_id -> location; default: the first location fetched.
         self.location_of: dict[str, str] = {}
         self.error: Exception | None = None
@@ -352,7 +352,7 @@ def test_incomplete_sweep_marks_nothing_off_market(db_session, caplog):
     check(db_session, search, "sweep", source, FakeRouter())
 
     source.listings = [make_listing("a", price=390_000), make_listing("c")]
-    source.incomplete = ["Springfield, IL: result cap reached"]
+    source.incomplete = [("Springfield, IL", "result limit reached")]
     later = T1 + timedelta(days=1)
     with caplog.at_level("WARNING"):
         check(db_session, search, "sweep", source, FakeRouter(), now=T1)
@@ -473,7 +473,7 @@ def test_empty_rebaseline_sweep_settles_removed_area(db_session):
 def test_incomplete_rebaseline_sweep_settles_removed_area(db_session):
     search, source = _rebaseline_setup(db_session)
     source.listings = [make_listing("new-area")]
-    source.incomplete = ["Shelbyville, IL: 1 record(s) skipped"]
+    source.incomplete = [("Shelbyville, IL", "1 listing(s) unreadable")]
 
     check(db_session, search, "sweep", source, FakeRouter(), now=T1)
 
@@ -1076,3 +1076,28 @@ def test_checks_record_the_location_that_returned_each_home(db_session):
     source.location_of = {"a": "Chatham, IL"}
     check(db_session, search, "quick", source, FakeRouter(), now=T1)
     assert row_for(db_session, search, "a").location == "Chatham, IL"
+
+
+def test_incomplete_sweep_sets_a_warning_until_a_complete_one(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    source.incomplete = [
+        ("Springfield, IL", "no homes returned"),
+        ("Chatham, IL", "result limit reached"),
+    ]
+    check(db_session, search, "sweep", source, FakeRouter())
+    db_session.refresh(search)
+    assert search.last_warning == (
+        "Some areas returned incomplete results: Springfield, IL "
+        "(no homes returned); Chatham, IL (result limit reached)"
+    )
+    assert search.last_error is None
+
+    source.incomplete = []
+    check(db_session, search, "quick", source, FakeRouter(), now=T1)
+    db_session.refresh(search)
+    assert search.last_warning is not None  # only sweeps decide
+
+    check(db_session, search, "sweep", source, FakeRouter(), now=T2)
+    db_session.refresh(search)
+    assert search.last_warning is None

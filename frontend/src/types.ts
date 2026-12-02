@@ -80,6 +80,8 @@ export interface SearchOut extends SearchIn {
   last_sweep_at: string | null;
   next_check_at: string;
   last_error: string | null;
+  // The last sweep was incomplete (a note, not an error).
+  last_warning: string | null;
   check_running: boolean;
 }
 

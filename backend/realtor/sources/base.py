@@ -15,21 +15,21 @@ class SourceError(Exception):
 class FetchResult(list[Listing]):
     """Listings from one fetch.
 
-    `incomplete` says why homes may be missing (one entry per problem,
-    e.g. "Boise, ID: result cap reached"): a location near the result
-    cap, a location with no results while others had some, or skipped
-    records. A sweep with any entry must not treat an absent home as
+    `incomplete` says why homes may be missing, one (location, reason)
+    pair per problem, e.g. ("Boise, ID", "result limit reached"): a
+    location near the result cap, a location with no results while
+    others had some, or unreadable records. A sweep with any entry must not treat an absent home as
     off market.
     """
 
     def __init__(
         self,
         listings: Iterable[Listing] = (),
-        incomplete: Iterable[str] = (),
+        incomplete: Iterable[tuple[str, str]] = (),
         location_of: Mapping[str, str] | None = None,
     ):
         super().__init__(listings)
-        self.incomplete: list[str] = list(incomplete)
+        self.incomplete: list[tuple[str, str]] = list(incomplete)
         # source_id -> the first search location (in order) returning it.
         self.location_of: dict[str, str] = dict(location_of or {})
 

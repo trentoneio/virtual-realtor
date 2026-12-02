@@ -49,6 +49,7 @@ def test_create_search_enqueues_sweep(client, db_session):
     assert data["sweep_interval_hours"] == 24
     assert data["last_sweep_at"] is None
     assert data["check_running"] is True
+    assert data["last_warning"] is None
     assert data["next_check_at"]
     [job] = jobs(db_session)
     assert (job.kind, job.status, job.search_id) == ("sweep", "queued", data["id"])
@@ -289,3 +290,11 @@ def test_delete_search(client, db_session):
     assert client.get("/api/searches").json() == []
     db_session.expire_all()
     assert jobs(db_session) == []
+
+
+def test_search_reports_last_warning(client, db_session):
+    sid = client.post("/api/searches", json=body()).json()["id"]
+    db_session.get(Search, sid).last_warning = "Some areas returned incomplete results: x"
+    db_session.commit()
+    data = client.get(f"/api/searches/{sid}").json()
+    assert data["last_warning"] == "Some areas returned incomplete results: x"

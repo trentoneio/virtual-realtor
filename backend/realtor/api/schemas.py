@@ -50,6 +50,7 @@ class SearchOut(SearchIn):
     last_sweep_at: datetime | None
     next_check_at: datetime
     last_error: str | None
+    last_warning: str | None  # last sweep was incomplete (not an error)
     check_running: bool
 
 

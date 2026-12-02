@@ -81,6 +81,7 @@ def _out(session: Session, search: Search, busy: set[int] | None = None) -> Sear
         last_sweep_at=search.last_sweep_at,
         next_check_at=next_check_at(search, utcnow()),
         last_error=search.last_error,
+        last_warning=search.last_warning,
         check_running=search.id in busy,
     )
 

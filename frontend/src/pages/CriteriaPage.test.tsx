@@ -151,6 +151,7 @@ describe("CriteriaPage edit mode", () => {
       last_sweep_at: null,
       next_check_at: "2026-12-01T00:00:00Z",
       last_error: null,
+      last_warning: null,
       check_running: false,
     };
     const fn = vi.fn((_url: string, _init?: RequestInit) =>
@@ -191,6 +192,7 @@ describe("CriteriaPage edit mode", () => {
       "last_sweep_at",
       "next_check_at",
       "last_error",
+      "last_warning",
       "check_running",
     ]) {
       delete expected[k];
@@ -213,6 +215,7 @@ describe("CriteriaPage while a check runs", () => {
       last_sweep_at: "2026-12-01T00:00:00Z",
       next_check_at: "2026-12-01T04:00:00Z",
       last_error: null,
+      last_warning: null,
       check_running,
     };
   }

@@ -129,7 +129,7 @@ class HomeHarvestSource:
     ) -> FetchResult:
         seen: dict[str, Listing] = {}
         location_of: dict[str, str] = {}
-        incomplete: list[str] = []
+        incomplete: list[tuple[str, str]] = []
         empty: list[str] = []
         for i, location in enumerate(locations):
             if i > 0:
@@ -138,10 +138,10 @@ class HomeHarvestSource:
             if not rows:
                 empty.append(location)
             if len(rows) >= self._cap - CAP_MARGIN:
-                incomplete.append(f"{location}: result cap reached")
+                incomplete.append((location, "result limit reached"))
             listings, skipped = self._listings(location, rows)
             if skipped:
-                incomplete.append(f"{location}: {skipped} record(s) skipped")
+                incomplete.append((location, f"{skipped} listing(s) unreadable"))
             for listing in listings:
                 if listing.source_id not in seen:
                     seen[listing.source_id] = listing
@@ -149,9 +149,9 @@ class HomeHarvestSource:
         if seen:
             # One location empty while others returned homes: likely a
             # failed page rather than an area with nothing for sale.
-            incomplete += [f"{location}: no results" for location in empty]
-        for problem in incomplete:
-            logger.warning("%s; some homes may be missing", problem)
+            incomplete += [(location, "no homes returned") for location in empty]
+        for location, reason in incomplete:
+            logger.warning("%s: %s; some homes may be missing", location, reason)
         return FetchResult(seen.values(), incomplete, location_of)
 
     def _listings(

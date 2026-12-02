@@ -72,6 +72,8 @@ class Search(Base):
     last_sweep_at: Mapped[datetime | None] = mapped_column(TZ)
     last_error: Mapped[str | None] = mapped_column(Text)
     last_error_at: Mapped[datetime | None] = mapped_column(TZ)
+    # Set by a sweep whose result was incomplete; cleared by a complete one.
+    last_warning: Mapped[str | None] = mapped_column(Text)
     # Locations changed: the next sweep re-baselines (see services.check).
     rebaseline_pending: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()

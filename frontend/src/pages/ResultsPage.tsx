@@ -128,6 +128,7 @@ export default function ResultsPage() {
 
       {/* The backend message already starts with "Last check failed:". */}
       {s.last_error && <div className="warn">{s.last_error}</div>}
+      {s.last_warning && <p className="muted">⚠ {s.last_warning}</p>}
       {checkNow.error && <div className="error">{checkNow.error.message}</div>}
       {setStatus.error && <div className="error">{setStatus.error.message}</div>}
 

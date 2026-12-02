@@ -85,10 +85,19 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+# nginx sets this to "1" on its tunnel listener (8081, reachable only from
+# the realtor-proxy network) and always overwrites it on the LAN listener,
+# so a LAN client cannot claim to be tunnel traffic.
+TUNNEL_HEADER = "x-realtor-tunnel"
+
+
 def client_ip(request: Request) -> str:
-    """Cloudflare's visitor address when tunnelled, else nginx's peer."""
-    for header in ("cf-connecting-ip", "x-real-ip"):
-        value = request.headers.get(header, "").strip()
+    """Cloudflare's visitor address for tunnel traffic, else nginx's peer."""
+    headers = [request.headers.get("x-real-ip", "")]
+    if request.headers.get(TUNNEL_HEADER) == "1":
+        headers.insert(0, request.headers.get("cf-connecting-ip", ""))
+    for value in headers:
+        value = value.strip()
         if value:
             return value[:64]
     return request.client.host if request.client else "unknown"

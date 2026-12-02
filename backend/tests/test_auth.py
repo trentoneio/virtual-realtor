@@ -359,8 +359,14 @@ def clock(app):
     return c
 
 
-def fail(client, ip="203.0.113.5", header="CF-Connecting-IP"):
-    return login(client, password="wrong password!!", headers={header: ip})
+def tunnel(ip):
+    """Headers nginx's tunnel listener (8081) sends for a Cloudflare visitor."""
+    return {"CF-Connecting-IP": ip, "X-Realtor-Tunnel": "1", "X-Real-IP": "172.20.0.9"}
+
+
+def fail(client, ip="203.0.113.5", header=None):
+    headers = {header: ip} if header else tunnel(ip)
+    return login(client, password="wrong password!!", headers=headers)
 
 
 def test_backoff_after_five_failures(client, app, clock):
@@ -374,7 +380,7 @@ def test_backoff_after_five_failures(client, app, clock):
     )
     assert resp.headers["retry-after"] == "1"
     # Even the right password is refused while waiting.
-    right = login(client, headers={"CF-Connecting-IP": "203.0.113.5"})
+    right = login(client, headers=tunnel("203.0.113.5"))
     assert right.status_code == 429
     clock.now += 1
     assert fail(client).status_code == 401
@@ -391,15 +397,15 @@ def test_lockout_after_ten_failures(client, app, clock):
     for _ in range(10):
         clock.now += 600  # past any back-off delay
         assert fail(client).status_code == 401
-    resp = login(client, headers={"CF-Connecting-IP": "203.0.113.5"})
+    resp = login(client, headers=tunnel("203.0.113.5"))
     assert resp.status_code == 429
     assert "15 minutes" in resp.json()["detail"]
     clock.now += 14 * 60
     assert login(
-        client, headers={"CF-Connecting-IP": "203.0.113.5"}
+        client, headers=tunnel("203.0.113.5")
     ).status_code == 429
     clock.now += 61
-    ok = login(client, headers={"CF-Connecting-IP": "203.0.113.5"})
+    ok = login(client, headers=tunnel("203.0.113.5"))
     assert ok.status_code == 200
     # Success resets the count.
     assert fail(client).status_code == 401
@@ -412,7 +418,7 @@ def test_lockout_is_per_client_ip(client, app, clock):
         clock.now += 600
     assert fail(client, ip="203.0.113.5").status_code == 429
     assert login(
-        client, headers={"CF-Connecting-IP": "198.51.100.7"}
+        client, headers=tunnel("198.51.100.7")
     ).status_code == 200
 
 
@@ -422,12 +428,12 @@ def test_cf_connecting_ip_preferred_over_real_ip(client, app, clock):
         login(
             client,
             password="nope nope nope",
-            headers={"CF-Connecting-IP": "203.0.113.5", "X-Real-IP": "10.0.0.2"},
+            headers={**tunnel("203.0.113.5"), "X-Real-IP": "10.0.0.2"},
         )
         clock.now += 600
     # Same tunnel peer, different visitor: not locked.
     assert login(
-        client, headers={"CF-Connecting-IP": "198.51.100.7", "X-Real-IP": "10.0.0.2"}
+        client, headers={**tunnel("198.51.100.7"), "X-Real-IP": "10.0.0.2"}
     ).status_code == 200
     # X-Real-IP is used when no CF header is present.
     for _ in range(10):
@@ -453,3 +459,32 @@ def test_wrong_setup_code_counts_toward_lockout(client, app, clock):
         },
     )
     assert resp.status_code == 429
+
+
+def test_cf_header_ignored_without_tunnel_marker(client, app, clock):
+    """A LAN client (nginx 8080) can't pick its lockout key with CF-Connecting-IP."""
+    signed_up(client, app)
+    for i in range(10):
+        clock.now += 600
+        resp = login(
+            client,
+            password="wrong password!!",
+            headers={"CF-Connecting-IP": f"198.51.100.{i}", "X-Real-IP": "192.168.1.30"},
+        )
+        assert resp.status_code == 401
+    # Every spoofed attempt counted against the real LAN address.
+    assert app.state.auth.lockout.is_tracked("192.168.1.30")
+    assert not app.state.auth.lockout.is_tracked("198.51.100.0")
+    resp = login(
+        client, headers={"CF-Connecting-IP": "203.0.113.77", "X-Real-IP": "192.168.1.30"}
+    )
+    assert resp.status_code == 429
+    # A marker value other than "1" is not trusted either.
+    assert login(
+        client,
+        headers={
+            "CF-Connecting-IP": "203.0.113.78",
+            "X-Realtor-Tunnel": "yes",
+            "X-Real-IP": "192.168.1.30",
+        },
+    ).status_code == 429

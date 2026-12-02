@@ -5,8 +5,10 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# Runs as the unprivileged nginx user (uid 101) on port 8080.
+# Runs as the unprivileged nginx user (uid 101): 8080 for the LAN,
+# 8081 for the Cloudflare tunnel (see nginx.conf).
 FROM nginxinc/nginx-unprivileged:1.30-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY realtor-site.conf /etc/nginx/realtor-site.conf
 COPY --from=build /app/dist /usr/share/nginx/html
-EXPOSE 8080
+EXPOSE 8080 8081

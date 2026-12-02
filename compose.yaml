@@ -98,6 +98,7 @@ volumes:
 
 networks:
   # A cloudflared container (run separately) joins this network as an
-  # external one and routes to http://realtor-web:8080. Only web is on it.
+  # external one and routes to http://realtor-web:8081 (the tunnel
+  # listener, never published on the host). Only web is on it.
   proxy:
     name: realtor-proxy

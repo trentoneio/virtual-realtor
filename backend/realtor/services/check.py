@@ -27,6 +27,7 @@ BLOCKED_MESSAGE = (
     "Last check failed: blocked by the listing site — will retry at the "
     "next scheduled check"
 )
+EMPTY_SWEEP_MESSAGE = "The listing site returned no homes for this area"
 
 # (round(lat, 6), round(lon, 6), travel mode): one routed destination.
 _DestKey = tuple[float, float, str]
@@ -337,6 +338,17 @@ def _apply_check(
     )
 
 
+def _has_rows(session: Session, search_id: int) -> bool:
+    return (
+        session.scalar(
+            select(SearchListing.listing_id)
+            .where(SearchListing.search_id == search_id)
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def run_check(
     session: Session,
     search_id: int,
@@ -359,6 +371,9 @@ def run_check(
         listings = source.fetch(
             criteria.locations, _fetch_window(search, kind, now)
         )
+        if kind == "sweep" and not listings and _has_rows(session, search_id):
+            # Likely a soft block; trusting it would mark everything off market.
+            raise SourceError(EMPTY_SWEEP_MESSAGE)
     except (SourceBlocked, SourceError) as exc:
         _record_failure(session, search_id, exc, now)
         raise

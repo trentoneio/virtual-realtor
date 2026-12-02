@@ -500,6 +500,33 @@ def test_unknown_price_keeps_last_known(db_session):
     assert row_for(db_session, search, "a").price_drop_amount == 10_000
 
 
+def test_empty_sweep_does_not_mark_off_market(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    check(db_session, search, "sweep", source, FakeRouter())
+
+    source.listings = []
+    with pytest.raises(SourceError):
+        check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    db_session.expire_all()
+    assert row_for(db_session, search, "a").off_market is False
+    search = db_session.get(Search, search.id)
+    assert search.last_error == (
+        "Last check failed: The listing site returned no homes for this area"
+    )
+    assert search.last_error_at == T1
+    assert search.last_sweep_at == T0
+
+
+def test_empty_first_sweep_succeeds(db_session):
+    search = make_search(db_session)
+
+    check(db_session, search, "sweep", FakeSource(), FakeRouter())
+
+    assert db_session.get(Search, search.id).last_sweep_at == T0
+
+
 def _broken_scoring(*args, **kwargs):
     raise RuntimeError("scoring bug")
 

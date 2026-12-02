@@ -551,6 +551,26 @@ def test_legacy_rows_kept_until_a_complete_rebaseline_sweep(db_session):
     assert db_session.get(Search, search.id).rebaseline_pending is False
 
 
+def test_off_market_legacy_rows_do_not_hold_a_rebaseline_open(db_session):
+    search, source = _rebaseline_setup(db_session)
+    for source_id in ("seen", "fav"):
+        sl = row_for(db_session, search, source_id)
+        sl.location = None  # pre-0005
+        sl.off_market = True
+    row_for(db_session, search, "out").location = None
+    row_for(db_session, search, "out").off_market = True
+    db_session.commit()
+
+    source.listings = []
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    db_session.expire_all()
+    assert row_for(db_session, search, "seen") is None
+    assert row_for(db_session, search, "fav").out_of_area is True
+    assert row_for(db_session, search, "out").out_of_area is True
+    assert db_session.get(Search, search.id).rebaseline_pending is False
+
+
 def _move_during_fetch(db_session, search, source, locations):
     """Make the next fetch commit a location edit, as a racing PUT
     would; like a PUT on a never-swept search, it sets no flag."""

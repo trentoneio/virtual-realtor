@@ -269,8 +269,8 @@ def _rebaseline(
     - Homes from a location still in the search follow the normal
       two-miss rules (no misses count if the result is incomplete).
     - Rows from before locations were recorded are treated like removed
-      ones only on a complete, non-empty result; otherwise they are
-      kept and the re-baseline stays pending.
+      ones on a complete, non-empty result or when already off market;
+      otherwise they are kept and the re-baseline stays pending.
     """
     _mark_seen(rows, seen, now)
     finished = True
@@ -281,7 +281,9 @@ def _rebaseline(
         if sl.location in locations:
             still_in_area[listing_id] = sl
             continue
-        if sl.location is None and not complete:
+        # A legacy row already off market is gone from its area either
+        # way, so it cannot hold the re-baseline open.
+        if sl.location is None and not complete and not sl.off_market:
             finished = False
             continue
         if sl.status in _KEPT_STATUSES:

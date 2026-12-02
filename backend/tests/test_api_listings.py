@@ -109,7 +109,15 @@ def test_listing_fields_serialized(client, db_session, search):
                 "sub_score": 1.0,
                 "weight": 5,
                 "ignored": False,
-            }
+            },
+            {
+                "key": "beds",
+                "label": "Bedrooms",
+                "value": 3,
+                "sub_score": None,
+                "weight": 0,
+                "ignored": False,
+            },
         ],
         notes=["note"],
         commutes=[
@@ -120,6 +128,10 @@ def test_listing_fields_serialized(client, db_session, search):
     assert h["listing_id"] == lid
     assert h["payment"]["total"] == 3000.0
     assert h["breakdown"][0]["key"] == "price"
+    # Rows scored before mode/failed existed still say what they were.
+    assert h["breakdown"][0]["mode"] == "preference"
+    assert h["breakdown"][0]["failed"] is False
+    assert h["breakdown"][1]["mode"] == "dealbreaker"
     assert h["notes"] == ["note"]
     assert h["commutes"][0]["padded"] is True
     assert h["score"] == 77.5

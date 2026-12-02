@@ -16,14 +16,14 @@ function Dots({ weight }: { weight: number }) {
 }
 
 function Row({ item }: { item: BreakdownOut }) {
-  const dealbreaker = item.weight === 0 && item.sub_score === null;
   let body;
-  if (dealbreaker) {
-    body = (
-      <span className="bk-text">
-        {item.ignored ? "⚠ couldn't verify" : "Dealbreaker ✓"}
-      </span>
-    );
+  if (item.mode === "dealbreaker") {
+    const text = item.ignored
+      ? "⚠ couldn't verify"
+      : item.failed
+        ? "Dealbreaker ✗ fails"
+        : "Dealbreaker ✓";
+    body = <span className="bk-text">{text}</span>;
   } else if (item.ignored) {
     body = <span className="bk-text muted">ignored (not listed)</span>;
   } else {

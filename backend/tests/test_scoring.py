@@ -175,6 +175,19 @@ def test_notes_in_breakdown_order_and_deduplicated():
     ]
 
 
+def test_breakdown_reports_mode_and_failure():
+    c = make_criteria(
+        beds=pref(4, 2, direction=Direction.higher),
+        commutes=[commute(criterion=dealbreaker(30))],
+    )
+    r = score_listing(make_listing(), c, None, {"Alex → office": 45})
+    by_key = {i.key: i for i in r.breakdown}
+    assert (by_key["beds"].mode, by_key["beds"].failed) == ("preference", False)
+    item = by_key["commute:Alex → office"]
+    assert (item.mode, item.failed) == ("dealbreaker", True)
+    assert r.passed is False
+
+
 def test_passes_known_dealbreakers_ignores_commutes():
     c = make_criteria(commutes=[commute(criterion=dealbreaker(10))])
     assert passes_known_dealbreakers(make_listing(), c, None) is True

@@ -109,6 +109,8 @@ export interface BreakdownOut {
   sub_score: number | null;
   weight: number;
   ignored: boolean;
+  mode: "dealbreaker" | "preference";
+  failed: boolean;
 }
 
 export interface CommuteOut {

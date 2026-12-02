@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from realtor.domain.criteria import Criteria
 from realtor.domain.schedule import MIN_QUICK_HOURS, MIN_SWEEP_HOURS
@@ -69,6 +69,18 @@ class BreakdownOut(BaseModel):
     sub_score: float | None
     weight: int
     ignored: bool
+    mode: Literal["dealbreaker", "preference"]
+    failed: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _infer_legacy_mode(cls, data):
+        # Rows scored before "mode" was stored: dealbreakers had weight 0
+        # and no sub-score.
+        if isinstance(data, dict) and "mode" not in data:
+            legacy = data.get("weight") == 0 and data.get("sub_score") is None
+            data = {**data, "mode": "dealbreaker" if legacy else "preference"}
+        return data
 
 
 class CommuteOut(BaseModel):

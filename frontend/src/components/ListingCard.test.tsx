@@ -19,9 +19,9 @@ function make(over: Partial<ListingOut> = {}): ListingOut {
     lon: 2,
     score: 91,
     breakdown: [
-      { key: "beds", label: "Bedrooms", value: 3, sub_score: 1, weight: 3, ignored: false },
-      { key: "hoa", label: "HOA", value: null, sub_score: null, weight: 0, ignored: true },
-      { key: "lot", label: "Lot size", value: null, sub_score: null, weight: 2, ignored: true },
+      { key: "beds", label: "Bedrooms", value: 3, sub_score: 1, weight: 3, ignored: false, mode: "preference", failed: false },
+      { key: "hoa", label: "HOA", value: null, sub_score: null, weight: 0, ignored: true, mode: "dealbreaker", failed: false },
+      { key: "lot", label: "Lot size", value: null, sub_score: null, weight: 2, ignored: true, mode: "preference", failed: false },
     ],
     notes: ["⚠ Lot size not listed: ignored in this score"],
     commutes: [{ label: "Alex", minutes: 31, estimated: true, padded: true }],

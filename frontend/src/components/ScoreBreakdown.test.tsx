@@ -7,12 +7,28 @@ describe("ScoreBreakdown", () => {
     const { container } = render(
       <ScoreBreakdown
         items={[
-          { key: "beds", label: "Bedrooms", value: 3, sub_score: 0.5, weight: 3, ignored: false },
-          { key: "sqft", label: "Size", value: 2000, sub_score: 1, weight: 2, ignored: false },
+          { key: "beds", label: "Bedrooms", value: 3, sub_score: 0.5, weight: 3, ignored: false, mode: "preference", failed: false },
+          { key: "sqft", label: "Size", value: 2000, sub_score: 1, weight: 2, ignored: false, mode: "preference", failed: false },
         ]}
       />,
     );
     const bars = container.querySelectorAll<HTMLElement>(".bar i");
     expect([...bars].map((b) => b.style.width)).toEqual(["50%", "100%"]);
+  });
+
+  it("marks dealbreakers as passed, failed or unverified", () => {
+    const db = { sub_score: null, weight: 0, mode: "dealbreaker" as const };
+    const { getByText } = render(
+      <ScoreBreakdown
+        items={[
+          { ...db, key: "price", label: "Price", value: 1, ignored: false, failed: false },
+          { ...db, key: "commute:A", label: "Commute (A)", value: 50, ignored: false, failed: true },
+          { ...db, key: "hoa", label: "HOA", value: null, ignored: true, failed: false },
+        ]}
+      />,
+    );
+    expect(getByText("Dealbreaker ✓")).toBeInTheDocument();
+    expect(getByText("Dealbreaker ✗ fails")).toBeInTheDocument();
+    expect(getByText("⚠ couldn't verify")).toBeInTheDocument();
   });
 });

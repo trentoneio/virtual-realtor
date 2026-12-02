@@ -33,6 +33,8 @@ class BreakdownItem:
     sub_score: float | None
     weight: int
     ignored: bool
+    mode: str = Mode.preference.value
+    failed: bool = False  # known value violating a dealbreaker
 
 
 @dataclass
@@ -175,7 +177,18 @@ def score_listing(
                 passed = False
             if missing:
                 notes.append(f"⚠ Couldn't verify dealbreaker: {chk.label}")
-            breakdown.append(BreakdownItem(chk.key, chk.label, chk.value, None, 0, missing))
+            breakdown.append(
+                BreakdownItem(
+                    chk.key,
+                    chk.label,
+                    chk.value,
+                    None,
+                    0,
+                    missing,
+                    mode=Mode.dealbreaker.value,
+                    failed=chk.failed,
+                )
+            )
             continue
 
         if missing:

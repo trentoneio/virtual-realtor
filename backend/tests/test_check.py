@@ -480,3 +480,21 @@ def test_price_drop_seen_by_each_search(db_session):
     south_row = row_for(db_session, south, "a")
     assert south_row.price_drop_amount == 15_000
     assert south_row.last_price == 385_000
+
+
+def test_unknown_price_keeps_last_known(db_session):
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    check(db_session, search, "sweep", source, FakeRouter())
+    row_for(db_session, search, "a").status = Status.favorited.value
+    db_session.commit()
+
+    source.listings = [make_listing("a", price=None)]
+    check(db_session, search, "quick", source, FakeRouter(), now=T1)
+    assert row_for(db_session, search, "a").last_price == 400_000
+
+    source.listings = [make_listing("a", price=390_000)]
+    result = check(db_session, search, "quick", source, FakeRouter(), now=T2)
+
+    assert result.favorite_drops == 1
+    assert row_for(db_session, search, "a").price_drop_amount == 10_000

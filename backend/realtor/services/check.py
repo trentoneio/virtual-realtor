@@ -298,7 +298,8 @@ def run_check(
                 resurfaced += 1
             elif event is not None and event.kind == "favorite_drop":
                 favorite_drops += 1
-        sl.last_price = listing.price
+        if listing.price is not None:  # keep the last known price
+            sl.last_price = listing.price
         fetched.append((sl, row))
 
     _score_rows(session, criteria, fetched, router, now)

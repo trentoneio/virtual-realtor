@@ -424,6 +424,24 @@ def test_rebaseline_flag_kept_if_locations_change_mid_sweep(db_session):
     assert search.rebaseline_pending is True
 
 
+def test_empty_rebaseline_sweep_is_accepted(db_session):
+    search, source = _rebaseline_setup(db_session)
+    source.listings = []  # the new area has no homes for sale
+
+    check(db_session, search, "sweep", source, FakeRouter(), now=T1)
+
+    db_session.expire_all()
+    assert row_for(db_session, search, "seen") is None
+    fav = row_for(db_session, search, "fav")
+    out = row_for(db_session, search, "out")
+    assert fav.out_of_area and not fav.off_market
+    assert out.out_of_area and not out.off_market
+    search = db_session.get(Search, search.id)
+    assert search.rebaseline_pending is False
+    assert search.last_error is None
+    assert search.last_sweep_at == T1
+
+
 def test_kept_row_seen_again_can_go_off_market(db_session):
     search, source = _rebaseline_setup(db_session)
     source.listings = [make_listing("new-area")]

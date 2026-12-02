@@ -455,8 +455,16 @@ def run_check(
         listings = source.fetch(
             criteria.locations, _fetch_window(search, kind, now)
         )
-        if kind == "sweep" and not listings and _has_rows(session, search_id):
-            # Likely a soft block; trusting it would mark everything off market.
+        if (
+            kind == "sweep"
+            and not listings
+            and not search.rebaseline_pending
+            and _has_rows(session, search_id)
+        ):
+            # Likely a soft block; trusting it would mark everything off
+            # market. After a location change the new area may simply
+            # have no homes for sale, and the re-baseline never marks
+            # anything off market, so an empty result is accepted there.
             raise SourceError(EMPTY_SWEEP_MESSAGE)
         return _apply_check(
             session,

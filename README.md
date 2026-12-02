@@ -26,7 +26,7 @@ Four services, run by Docker Compose:
 | `db` (`realtor-db`) | PostgreSQL 17. Data is stored under `./data/postgres`. |
 | `api` (`realtor-api`) | FastAPI JSON API: login, searches and criteria, listings with scores, statuses, "Check now". It never scrapes or routes itself. Runs database migrations on start. The login file lives in the `auth` Docker volume. |
 | `worker` (`realtor-worker`) | Same image as `api` with a different entrypoint. Runs the scheduler and the check pipeline: fetch listings, filter, compute commutes, score, update statuses, notify. Picks up jobs from a table in Postgres. |
-| `web` (`realtor-web`) | React app built to static files and served by unprivileged nginx on port 8080, which also proxies `/api` to the API. This is the only published port (default 8095 on the host). It is also the only service on the `realtor-proxy` network, for a Cloudflare tunnel. |
+| `web` (`realtor-web`) | React app built to static files and served by unprivileged nginx, which also proxies `/api` to the API. Port 8080 is the LAN listener and the only published port (default 8095 on the host). Port 8081 is the Cloudflare tunnel listener: never published, reachable only over the `realtor-proxy` network, where `web` is the only service. |
 
 Listings come from [HomeHarvest](https://github.com/Bunsly/HomeHarvest) (which reads Realtor.com). Routing and address lookup use the hosted [OpenRouteService](https://openrouteservice.org) (ORS) free tier. The listing source, routing provider and notifier are separate interfaces so they can be swapped later.
 
@@ -103,7 +103,7 @@ To reach the app from outside your home without opening router ports, run a [Clo
 
 1. Turn the [login](#login) on and create the account first.
 2. In `.env`, set `APP_BASE_URL` to your address, for example `https://homes.example.com`, so links in notifications use it. Run `docker compose up -d`.
-3. In the Cloudflare dashboard, create a tunnel and copy its token. Add a public hostname (for example `homes.example.com`) with service `http://realtor-web:8080`.
+3. In the Cloudflare dashboard, create a tunnel and copy its token. Add a public hostname (for example `homes.example.com`) with service `http://realtor-web:8081`.
 4. Run `cloudflared` from its own folder, with a `compose.yaml` like this:
 
    ```yaml
@@ -124,7 +124,7 @@ To reach the app from outside your home without opening router ports, run a [Clo
 
    Start Virtual Realtor first (it creates the network), then `docker compose up -d` in the cloudflared folder.
 
-Only `realtor-web` is on that network, so the tunnel cannot reach the database, the api or the worker directly. The app reads Cloudflare's `CF-Connecting-IP` header to apply the sign-in limits to each visitor, and marks the session cookie `Secure` because the visit arrived over HTTPS. Port 8095 keeps working on your home network.
+Only `realtor-web` is on that network, so the tunnel cannot reach the database, the api or the worker directly. Port 8081 is the tunnel's own listener: it is not published on the host, and only there does the app trust Cloudflare's `CF-Connecting-IP` header (to apply the sign-in limits to each visitor) and `X-Forwarded-Proto` (to mark the session cookie `Secure`). Port 8095 (the 8080 listener) keeps working on your home network and ignores those headers, so a LAN device cannot pose as tunnel traffic.
 
 ### Optional: Cloudflare Access in front
 
@@ -165,7 +165,7 @@ docker compose up -d --build
 
 Migrations run automatically. Your data is in `./data/`; back that directory up to keep your searches and statuses. The login file is in the `auth` Docker volume; you don't need to back it up (if it is lost, create the login again).
 
-Upgrading from a version before the login and hardening changes: the containers are now named `realtor-*`, and `web` listens on 8080 inside the container (the host port is still `PORT`). Run `docker compose up -d --build` as usual.
+Upgrading from a version before the login and hardening changes: the containers are now named `realtor-*`, and `web` listens on 8080 (LAN, published as `PORT`) and 8081 (tunnel) inside the container. Run `docker compose up -d --build` as usual.
 
 ## Security
 
@@ -179,8 +179,8 @@ What the defaults protect against:
 What they don't protect against:
 
 - **A weak or shared-too-widely password.** The 12-character minimum helps; a long passphrase is better. Adding Cloudflare Access (above) is a strong second layer.
-- **Devices on your home network.** Port 8095 is plain HTTP and open to the LAN. With login off, anyone on the network has full access. A LAN device can also fake the `CF-Connecting-IP` header to dodge the per-visitor lockout (nginx's rate limit still applies to it).
-- **One visitor slowing down sign-in for others behind the tunnel.** nginx's rate limit counts all tunnel traffic together, so a flood of attempts can make sign-in answer "try again" for a minute.
+- **Devices on your home network.** Port 8095 is plain HTTP and open to the LAN. With login off, anyone on the network has full access. (Faking Cloudflare's headers on port 8095 does not help: that listener drops them, and sign-in limits count the device's real address.)
+- **An attacker with many addresses.** Sign-in limits are per visitor address (nginx and the app both use Cloudflare's visitor address for tunnel traffic), so someone spreading guesses over many addresses gets more tries. A long password, or Cloudflare Access, is the defence.
 - **A compromised dependency or base image.** Dependencies are pinned and were audited (`pip-audit`, `npm audit`) when this was written, but new problems appear; update with `git pull` and rebuild now and then.
 - **Someone with access to the Pi** (or your Cloudflare account). They can read the database and the logs, and reset the login.
 - **Memory limits on Raspberry Pi OS:** the kernel ships with the memory cgroup off, so Docker ignores `mem_limit` (it warns "Your kernel does not support memory limit capabilities"). To enforce the limits, add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` and reboot.

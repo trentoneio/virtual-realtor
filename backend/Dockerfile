@@ -12,8 +12,9 @@ RUN pip install .
 COPY alembic.ini ./
 COPY alembic ./alembic
 
-# /data/auth holds the login file. A fresh named volume mounted there
-# copies this directory's owner and mode, so uid 10001 can write it.
+# /data/auth holds the login file. compose bind-mounts ./data/auth over
+# it (the init service fixes the host directory's owner); this copy just
+# keeps the path valid when the image runs on its own.
 RUN useradd --system --uid 10001 --no-create-home realtor \
     && chown -R realtor /app \
     && mkdir -p /data/auth \

@@ -10,6 +10,28 @@ x-hardening: &hardening
     - ALL
 
 services:
+  # One-shot: Docker creates ./data/auth as root on first run; hand it to
+  # the api's uid (10001) so the login file can be written. No network,
+  # only the two capabilities chown/chmod need, then it exits.
+  init:
+    image: alpine:3.23
+    container_name: realtor-init
+    restart: "no"
+    command: ["sh", "-c", "chown 10001:10001 /data/auth && chmod 700 /data/auth"]
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+    mem_limit: 16m
+    pids_limit: 10
+    volumes:
+      - ./data/auth:/data/auth
+
   db:
     <<: *hardening
     image: postgres:17-alpine
@@ -49,10 +71,11 @@ services:
       DATABASE_URL: postgresql+psycopg://realtor:${POSTGRES_PASSWORD}@db:5432/realtor
       AUTH_DIR: /data/auth
     volumes:
-      # The login file (user.json). Named volume so the non-root api can
-      # write it on first run without any host-side chown.
-      - auth:/data/auth
+      # The login file (user.json); owned by uid 10001 via the init service.
+      - ./data/auth:/data/auth
     depends_on:
+      init:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
 
@@ -72,6 +95,8 @@ services:
     healthcheck:
       disable: true
     depends_on:
+      init:
+        condition: service_completed_successfully
       api:
         condition: service_healthy
 
@@ -92,9 +117,6 @@ services:
       - proxy
     depends_on:
       - api
-
-volumes:
-  auth:
 
 networks:
   # A cloudflared container (run separately) joins this network as an

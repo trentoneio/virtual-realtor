@@ -1,5 +1,10 @@
-# Placeholder until the React app lands: serves a static holding page.
-FROM nginx:1.27-alpine
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
 
+FROM nginx:1.27-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY placeholder.html /usr/share/nginx/html/index.html
+COPY --from=build /app/dist /usr/share/nginx/html

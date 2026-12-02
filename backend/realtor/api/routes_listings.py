@@ -24,6 +24,11 @@ TABS: tuple[Tab, ...] = ("new", "all", "shortlist", "ruled_out")
 NOT_IN_SEARCH = "Home not found in this search."
 PAGE_SIZE = 10
 MAX_PAGE_SIZE = 50
+MAX_KEEP = 500
+# Comma-separated ids of at most 10 digits each (count checked apart:
+# a bounded repeat of 500 makes too large a regex).
+KEEP_PATTERN = r"^(\d{1,10}(,\d{1,10})*)?$"
+TOO_MANY_KEPT = f"keep lists at most {MAX_KEEP} homes."
 
 
 def get_now() -> datetime:
@@ -107,7 +112,7 @@ def list_listings(
     tab: Tab = "new",
     page: int = Query(1, ge=1),
     page_size: int = Query(PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
-    keep: str = Query("", pattern=r"^(\d+(,\d+)*)?$"),
+    keep: str = Query("", pattern=KEEP_PATTERN),
     session: Session = Depends(get_session),
     now: datetime = Depends(get_now),
 ):
@@ -125,7 +130,10 @@ def list_listings(
         .options(joinedload(SearchListing.listing))
     ).all()
     counts = TabCounts(**{t: sum(_in_tab(r, t) for r in rows) for t in TABS})
-    kept = {int(i) for i in keep.split(",") if i}
+    kept_ids = [int(i) for i in keep.split(",") if i]
+    if len(kept_ids) > MAX_KEEP:
+        raise HTTPException(422, TOO_MANY_KEPT)
+    kept = set(kept_ids)
     shown = sorted(
         (r for r in rows if _in_tab(r, tab) or r.listing_id in kept),
         key=_sort_key,

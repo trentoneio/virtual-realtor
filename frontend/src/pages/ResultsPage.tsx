@@ -15,6 +15,9 @@ import MapView from "../components/MapView";
 import { checkedLabel } from "../format";
 import type { Tab } from "../types";
 
+// The API accepts at most this many kept ids; the oldest drop off.
+const MAX_KEEP = 500;
+
 const TABS: { tab: Tab; label: string }[] = [
   { tab: "new", label: "New" },
   { tab: "all", label: "All matches" },
@@ -167,7 +170,9 @@ export default function ResultsPage() {
               onSelect={() => setSelectedId(l.listing_id)}
               onStatus={(status) => {
                 setKept((k) =>
-                  k.includes(l.listing_id) ? k : [...k, l.listing_id],
+                  k.includes(l.listing_id)
+                    ? k
+                    : [...k, l.listing_id].slice(-MAX_KEEP),
                 );
                 return setStatus.mutateAsync({ listingId: l.listing_id, status });
               }}

@@ -378,6 +378,19 @@ def test_keep_ignores_homes_of_other_searches(client, db_session, search):
     assert [h["listing_id"] for h in data["listings"]] == [mine]
 
 
-def test_bad_keep_rejected(client, db_session, search):
-    resp = client.get(f"{url(search, 'new')}&keep=1,x")
+@pytest.mark.parametrize(
+    "keep",
+    [
+        "1,x",
+        "12345678901",  # more than 10 digits
+        ",".join(str(i) for i in range(1, 502)),  # more than 500 ids
+    ],
+)
+def test_bad_keep_rejected(client, db_session, search, keep):
+    resp = client.get(f"{url(search, 'new')}&keep={keep}")
     assert resp.status_code == 422
+
+
+def test_keep_accepts_500_ids(client, db_session, search):
+    keep = ",".join(str(i) for i in range(1, 501))
+    assert client.get(f"{url(search, 'new')}&keep={keep}").status_code == 200

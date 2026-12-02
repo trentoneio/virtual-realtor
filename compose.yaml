@@ -50,7 +50,7 @@ services:
     container_name: realtor-web
     restart: unless-stopped
     ports:
-      - "${PORT:-8095}:80"
+      - "${PORT:-8095}:8080"
     networks:
       - default
       - proxy
@@ -62,6 +62,6 @@ volumes:
 
 networks:
   # A cloudflared container (run separately) joins this network as an
-  # external one and routes to http://realtor-web. Only web is on it.
+  # external one and routes to http://realtor-web:8080. Only web is on it.
   proxy:
     name: realtor-proxy

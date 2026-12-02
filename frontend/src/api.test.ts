@@ -34,7 +34,7 @@ describe("api errors", () => {
     expect(err.status).toBe(404);
   });
 
-  it("joins FastAPI 422 list messages", async () => {
+  it("includes the field path in FastAPI 422 messages", async () => {
     stubFetch(
       json(
         {
@@ -52,8 +52,15 @@ describe("api errors", () => {
     );
     const err = await failure();
     expect(err.status).toBe(422);
+    expect(err.fieldErrors).toEqual([
+      {
+        path: "criteria.price.still_ok",
+        message: "Value error, still_ok is required unless mode is ignore",
+      },
+      { path: "name", message: "String too short" },
+    ]);
     expect(err.message).toBe(
-      "Value error, still_ok is required unless mode is ignore; String too short",
+      "criteria.price.still_ok: Value error, still_ok is required unless mode is ignore; name: String too short",
     );
   });
 
@@ -62,6 +69,7 @@ describe("api errors", () => {
     const err = await failure();
     expect(err.message).toBe("Request failed (502).");
     expect(err.status).toBe(502);
+    expect(err.fieldErrors).toEqual([]);
   });
 
   it("reports network failures with status 0", async () => {

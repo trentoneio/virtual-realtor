@@ -15,25 +15,44 @@ import type {
   Tab,
 } from "./types";
 
+export interface FieldError {
+  path: string; // e.g. "criteria.price.still_ok"
+  message: string;
+}
+
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  fieldErrors: FieldError[];
+  constructor(status: number, message: string, fieldErrors: FieldError[] = []) {
     super(message);
     this.status = status;
+    this.fieldErrors = fieldErrors;
   }
 }
 
-/** Turn a FastAPI error body into a readable message (`detail`). */
-function detailMessage(body: unknown, fallback: string): string {
+/** Parse a FastAPI error body (`detail`) into a message and field errors. */
+function parseError(
+  body: unknown,
+  fallback: string,
+): { message: string; fieldErrors: FieldError[] } {
   const detail = (body as { detail?: unknown } | null)?.detail;
-  if (typeof detail === "string") return detail;
+  if (typeof detail === "string") return { message: detail, fieldErrors: [] };
   if (Array.isArray(detail)) {
-    const msgs = detail
-      .map((d) => (d as { msg?: unknown })?.msg)
-      .filter((m): m is string => typeof m === "string");
-    if (msgs.length) return msgs.join("; ");
+    const fieldErrors: FieldError[] = [];
+    for (const d of detail) {
+      const { loc, msg } = (d ?? {}) as { loc?: unknown; msg?: unknown };
+      if (typeof msg !== "string") continue;
+      const path = Array.isArray(loc) ? loc.slice(1).join(".") : "";
+      fieldErrors.push({ path, message: msg });
+    }
+    if (fieldErrors.length) {
+      const message = fieldErrors
+        .map((f) => (f.path ? `${f.path}: ${f.message}` : f.message))
+        .join("; ");
+      return { message, fieldErrors };
+    }
   }
-  return fallback;
+  return { message: fallback, fieldErrors: [] };
 }
 
 async function request<T>(
@@ -58,10 +77,11 @@ async function request<T>(
     } catch {
       // non-JSON error body
     }
-    throw new ApiError(
-      res.status,
-      detailMessage(parsed, `Request failed (${res.status}).`),
+    const { message, fieldErrors } = parseError(
+      parsed,
+      `Request failed (${res.status}).`,
     );
+    throw new ApiError(res.status, message, fieldErrors);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

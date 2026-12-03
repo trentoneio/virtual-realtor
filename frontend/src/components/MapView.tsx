@@ -66,8 +66,11 @@ export default function MapView({ listings, destinations, selectedId, onSelect }
   return (
     <MapContainer center={US_CENTER} zoom={4} className="map" scrollWheelZoom>
       <TileLayer
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         attribution="© OpenStreetMap contributors"
+        // The page sends no Referer; OSM's tile servers refuse requests
+        // without one, so tiles send just this site's origin.
+        referrerPolicy="strict-origin-when-cross-origin"
       />
       <FitBounds points={points} />
       {destinations.map((d) => (

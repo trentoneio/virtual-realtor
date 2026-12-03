@@ -6,8 +6,16 @@ vi.mock("react-leaflet", () => ({
   MapContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="map">{children}</div>
   ),
-  TileLayer: ({ url, attribution }: { url: string; attribution: string }) => (
-    <div data-testid="tiles" data-url={url}>
+  TileLayer: ({
+    url,
+    attribution,
+    referrerPolicy,
+  }: {
+    url: string;
+    attribution: string;
+    referrerPolicy?: string;
+  }) => (
+    <div data-testid="tiles" data-url={url} data-referrer={referrerPolicy}>
       {attribution}
     </div>
   ),
@@ -42,6 +50,15 @@ describe("MapView", () => {
     expect(screen.getAllByTestId("marker")).toHaveLength(2);
     expect(screen.getByText("© OpenStreetMap contributors")).toBeInTheDocument();
     expect(screen.getByTestId("tiles").dataset.url).toContain("tile.openstreetmap.org");
+  });
+
+  it("sends the site origin as referrer so OpenStreetMap serves tiles", () => {
+    render(<MapView listings={[]} destinations={[]} selectedId={null} onSelect={() => {}} />);
+    const tiles = screen.getByTestId("tiles");
+    // The page policy is no-referrer; OSM refuses tiles without a Referer.
+    expect(tiles.dataset.referrer).toBe("strict-origin-when-cross-origin");
+    // OSM asks clients to drop the old a/b/c subdomains.
+    expect(tiles.dataset.url).toBe("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
   });
 
   it("selects a listing when its pin is clicked", () => {

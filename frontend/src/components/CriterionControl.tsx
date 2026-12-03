@@ -1,4 +1,5 @@
 import type { Direction, Mode, NumericCriterion } from "../types";
+import { ImportanceOptions } from "./criteria/importance";
 
 interface Props {
   label: string;
@@ -73,11 +74,7 @@ export default function CriterionControl({
                 value={value.importance}
                 onChange={(e) => set({ importance: Number(e.target.value) })}
               >
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
+                <ImportanceOptions />
               </select>
             </label>
           </>

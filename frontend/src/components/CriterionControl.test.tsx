@@ -52,6 +52,20 @@ describe("CriterionControl", () => {
     expect(screen.getByLabelText("Price importance")).toBeInTheDocument();
   });
 
+  it("says which end of the importance scale counts most", () => {
+    render(
+      <CriterionControl
+        label="Price"
+        value={{ ...base, mode: "preference" }}
+        onChange={() => {}}
+      />,
+    );
+    const options = Array.from(
+      (screen.getByLabelText("Price importance") as HTMLSelectElement).options,
+    ).map((o) => o.textContent);
+    expect(options).toEqual(["1 (lowest)", "2", "3", "4", "5 (highest)"]);
+  });
+
   it("parses numeric input and clears to null", () => {
     const onChange = vi.fn();
     render(

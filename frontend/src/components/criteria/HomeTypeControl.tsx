@@ -1,4 +1,5 @@
 import type { HomeTypeCriterion, Mode } from "../../types";
+import { ImportanceOptions } from "./importance";
 
 const TYPES: [string, string][] = [
   ["house", "House"],
@@ -47,11 +48,7 @@ export default function HomeTypeControl({ value, onChange, error }: Props) {
                 onChange({ ...value, importance: Number(e.target.value) })
               }
             >
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
+              <ImportanceOptions />
             </select>
           </label>
         )}

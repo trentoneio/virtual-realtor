@@ -1,4 +1,5 @@
 import type { KeywordCriterion } from "../../types";
+import { ImportanceOptions } from "./importance";
 
 interface Props {
   value: KeywordCriterion[];
@@ -43,11 +44,7 @@ export default function KeywordsEditor({ value, onChange, errorFor }: Props) {
                     set(i, { importance: Number(e.target.value) })
                   }
                 >
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <option key={n} value={n}>
-                      Importance {n}
-                    </option>
-                  ))}
+                  <ImportanceOptions prefix="Importance " />
                 </select>
               )}
               <button

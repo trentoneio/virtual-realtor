@@ -10,7 +10,7 @@ import HomeTypeControl from "../components/criteria/HomeTypeControl";
 import KeywordsEditor from "../components/criteria/KeywordsEditor";
 import LocationsEditor from "../components/criteria/LocationsEditor";
 import NumberField from "../components/criteria/NumberField";
-import type { Criteria, NumericCriterion, SearchIn } from "../types";
+import type { Criteria, Mode, NumericCriterion, SearchIn } from "../types";
 
 type NumericKey = {
   [K in keyof Criteria]: Criteria[K] extends NumericCriterion ? K : never;
@@ -30,6 +30,14 @@ const HOME: [NumericKey, string, string | undefined][] = [
   ["parking_spaces", "Parking spaces", undefined],
   ["max_hoa", "HOA", "$ per month"],
 ];
+
+const HINTS: Partial<Record<NumericKey, Partial<Record<Mode, string>>>> = {
+  year_built: {
+    dealbreaker: "Homes built in or after this year pass; older homes are dropped.",
+    preference:
+      "Newer is better. Built in or after the ideal year earns full points, falling to none at the still OK year.",
+  },
+};
 
 const LOCATIONS_BUSY_HINT =
   "A check is running — change the locations when it finishes.";
@@ -125,6 +133,7 @@ function SearchForm({
       label={label}
       unit={unit}
       allowDirection={key === "stories"}
+      hint={HINTS[key]}
       value={c[key]}
       onChange={(v) => setCriteria({ [key]: v })}
       error={errFor(`criteria.${key}`)}

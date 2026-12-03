@@ -7,6 +7,8 @@ interface Props {
   onChange: (v: NumericCriterion) => void;
   unit?: string;
   allowDirection?: boolean;
+  /** Plain-words meaning of the numbers, per mode. */
+  hint?: Partial<Record<Mode, string>>;
   error?: string;
 }
 
@@ -22,6 +24,7 @@ export default function CriterionControl({
   onChange,
   unit,
   allowDirection,
+  hint,
   error,
 }: Props) {
   const set = (patch: Partial<NumericCriterion>) =>
@@ -80,6 +83,7 @@ export default function CriterionControl({
           </>
         )}
       </div>
+      {hint?.[value.mode] && <p className="muted">{hint[value.mode]}</p>}
       {error && <div className="error field-error">{error}</div>}
     </div>
   );

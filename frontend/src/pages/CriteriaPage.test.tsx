@@ -34,6 +34,27 @@ function mockFetch(status: number, body: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("CriteriaPage", () => {
+  it("says year built means built in or after the year entered", () => {
+    renderPage();
+    expect(screen.queryByText(/built in or after/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Year built mode"), {
+      target: { value: "dealbreaker" },
+    });
+    expect(
+      screen.getByText(
+        "Homes built in or after this year pass; older homes are dropped.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Year built mode"), {
+      target: { value: "preference" },
+    });
+    expect(
+      screen.getByText(
+        "Newer is better. Built in or after the ideal year earns full points, falling to none at the still OK year.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("blocks Save until there is a name and a location", () => {
     renderPage();
     const save = screen.getByRole("button", { name: "Save" });

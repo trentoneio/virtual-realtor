@@ -13,7 +13,7 @@ It runs on a Raspberry Pi (or any Docker host) on your home network. Everything 
 - **Transparent scores:** each home has a 0 to 100 score with a per-criterion breakdown, so you can see why it ranked where it did.
 - **Commutes** for one or two buyers: any number of destinations, each by car, bike or walking, with optional rush-hour padding.
 - **Tracking:** new, seen, favorited (shortlist), ruled out and off market. Price drops are tracked, and a home you ruled out resurfaces if its price falls past your threshold.
-- **Notifications** by [ntfy](https://ntfy.sh) push, or optionally email, when a check finds something new.
+- **Notifications** by [ntfy](https://ntfy.sh) push, or optionally email, after each check: what it found, or a quiet "nothing new" notice.
 - **Dark theme** by default with a light toggle, and a layout that works on a phone.
 
 ## Architecture

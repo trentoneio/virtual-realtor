@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -192,9 +193,11 @@ def test_second_check_notifies_new_matches_once(db_session):
     assert row_for(db_session, search, "b").notified is True
 
     result = check(db_session, search, "quick", source, FakeRouter(), [notifier], T2)
-    assert len(notifier.sent) == 1
+    assert len(notifier.sent) == 2
+    assert notifier.sent[1].message == "Check done · nothing new to report"
+    assert notifier.sent[1].quiet is True
     assert result.new_matches == 0
-    assert result.notified is False
+    assert result.notified is True
 
 
 def test_filtered_listing_not_counted(db_session):
@@ -395,8 +398,10 @@ def test_rebaseline_sweep_adds_new_area_silently(db_session):
         db_session, search, "sweep", source, FakeRouter(), [notifier], T1
     )
 
-    assert notifier.sent == []
-    assert result.notified is False
+    # New-area homes are not announced; only the quiet notice goes out.
+    assert [s.message for s in notifier.sent] == [
+        "Check done · nothing new to report"
+    ]
     new = row_for(db_session, search, "new-area")
     assert new.status == Status.new.value and new.notified is True
     db_session.refresh(search)
@@ -647,7 +652,9 @@ def test_quick_check_before_rebaseline_is_silent(db_session):
 
     check(db_session, search, "quick", source, FakeRouter(), [notifier], T1)
 
-    assert notifier.sent == []
+    assert [s.message for s in notifier.sent] == [
+        "Check done · nothing new to report"
+    ]
     assert row_for(db_session, search, "new-area").notified is True
     assert row_for(db_session, search, "seen") is not None  # quick: no removal
     db_session.refresh(search)
@@ -678,6 +685,7 @@ def test_quick_check_never_marks_off_market(db_session):
 
 
 def test_notifier_exception_is_swallowed(db_session, caplog):
+    caplog.set_level(logging.INFO, logger="realtor.services.check")
     class BrokenNotifier:
         def send(self, summary):
             raise RuntimeError("SMTP down")
@@ -695,7 +703,27 @@ def test_notifier_exception_is_swallowed(db_session, caplog):
     assert result.notified is True
     assert len(working.sent) == 1
     assert row_for(db_session, search, "b").notified is True
-    assert "BrokenNotifier" in caplog.text
+    assert "BrokenNotifier failed to send" in caplog.text
+    assert "FakeNotifier sent the notification" in caplog.text
+
+
+def test_notifications_are_logged(db_session, caplog):
+    caplog.set_level(logging.INFO, logger="realtor.services.check")
+    search = make_search(db_session)
+    source = FakeSource([make_listing("a")])
+    check(db_session, search, "sweep", source, FakeRouter(), [FakeNotifier()])
+    assert f"first check of search {search.id}: no notification" in caplog.text
+
+    caplog.clear()
+    check(db_session, search, "quick", source, FakeRouter(), [FakeNotifier()], T1)
+    assert (
+        f"FakeNotifier sent the notification for search {search.id}: "
+        "Check done · nothing new to report"
+    ) in caplog.text
+
+    caplog.clear()
+    check(db_session, search, "quick", source, FakeRouter(), [], T2)
+    assert f"search {search.id} has no ntfy topic or email" in caplog.text
 
 
 def test_blocked_sweep_changes_nothing(db_session):

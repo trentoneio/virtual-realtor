@@ -322,14 +322,29 @@ def _locations_unchanged(
 
 
 def _send(notifiers: list[Notifier], summary: Summary, search_id: int) -> None:
+    if not notifiers:
+        logger.info(
+            "search %d has no ntfy topic or email; nothing sent: %s",
+            search_id,
+            summary.message,
+        )
     for notifier in notifiers:
+        name = type(notifier).__name__
         try:
             notifier.send(summary)
         except Exception:
             logger.exception(
-                "%s failed to send the summary for search %d",
-                type(notifier).__name__,
+                "%s failed to send the notification for search %d: %s",
+                name,
                 search_id,
+                summary.message,
+            )
+        else:
+            logger.info(
+                "%s sent the notification for search %d: %s",
+                name,
+                search_id,
+                summary.message,
             )
 
 
@@ -461,9 +476,12 @@ def _apply_check(
     # The first check would announce everything; its homes are treated as
     # already announced instead. After a location change (until the
     # re-baselining sweep) new homes are likewise added silently.
+    # Every later check sends a summary, a quiet one when nothing is new.
     first_check = search.last_sweep_at is None
     summary = None
-    if not first_check:
+    if first_check:
+        logger.info("first check of search %d: no notification", search_id)
+    else:
         summary = build_summary(
             search.name,
             search_id,
@@ -473,11 +491,9 @@ def _apply_check(
             favorite_drops,
             base_url,
         )
-        if summary is not None:
-            _send(notifiers, summary, search_id)
-    if first_check or rebaseline or summary is not None:
-        for sl in new_matches:
-            sl.notified = True
+        _send(notifiers, summary, search_id)
+    for sl in new_matches:
+        sl.notified = True
 
     search.last_quick_at = now
     if kind == "sweep":

@@ -29,8 +29,13 @@ def test_summary_singular():
     )
 
 
-def test_summary_none_when_nothing_new():
-    assert build_summary("A", 1, 0, None, 0, 0, BASE) is None
+def test_summary_nothing_new_is_a_quiet_notice():
+    s = build_summary("A", 1, 0, None, 0, 0, BASE)
+    assert s.title == "Virtual Realtor: A"
+    assert s.message == "Check done · nothing new to report"
+    assert s.click_url == f"{BASE}/searches/1"
+    assert s.quiet is True
+    assert build_summary("A", 1, 1, None, 0, 0, BASE).quiet is False
 
 
 @respx.mock
@@ -46,6 +51,15 @@ def test_ntfy_posts_headers():
         "click": f"{BASE}/searches/7",
         "tags": ["house"],
     }
+
+
+@respx.mock
+def test_ntfy_quiet_summary_sends_low_priority():
+    route = respx.post("https://ntfy.example/").mock(return_value=httpx.Response(200))
+    NtfyNotifier("https://ntfy.example", "t").send(
+        Summary("t", "m", "c", quiet=True)
+    )
+    assert json.loads(route.calls.last.request.content)["priority"] == 2
 
 
 @respx.mock

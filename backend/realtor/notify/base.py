@@ -7,6 +7,8 @@ class Summary:
     title: str
     message: str
     click_url: str
+    # Nothing new: sent at low priority so it does not buzz the phone.
+    quiet: bool = False
 
 
 class Notifier(Protocol):

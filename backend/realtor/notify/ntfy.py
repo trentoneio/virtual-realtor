@@ -3,6 +3,7 @@ import httpx
 from realtor.notify.base import Summary
 
 TIMEOUT_SECONDS = 10.0
+LOW_PRIORITY = 2  # ntfy "low": shown without sound or vibration
 
 
 class NtfyNotifier:
@@ -22,16 +23,16 @@ class NtfyNotifier:
     def _post(self, client: httpx.Client, summary: Summary) -> None:
         # JSON publish API keeps non-ASCII titles out of HTTP headers.
         try:
-            resp = client.post(
-                f"{self._server}/",
-                json={
-                    "topic": self._topic,
-                    "title": summary.title,
-                    "message": summary.message,
-                    "click": summary.click_url,
-                    "tags": ["house"],
-                },
-            )
+            body = {
+                "topic": self._topic,
+                "title": summary.title,
+                "message": summary.message,
+                "click": summary.click_url,
+                "tags": ["house"],
+            }
+            if summary.quiet:
+                body["priority"] = LOW_PRIORITY
+            resp = client.post(f"{self._server}/", json=body)
             resp.raise_for_status()
         except httpx.HTTPStatusError as e:
             code = e.response.status_code

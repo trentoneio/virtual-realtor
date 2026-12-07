@@ -320,17 +320,19 @@ A few things are often blank on real listings: HOA (for homes with no HOA), lot 
 
 ## Notifications
 
-A notification is sent at the end of a check, only when there is something to say, and never for the first check of a new search (every home would be new). New homes found by the sweep after a location change are likewise not announced. It is sent when a check finds at least one of:
+A notification is sent at the end of every check except the first check of a new search (every home would be new). New homes found by the sweep after a location change are not announced. The message lists what the check found, any of:
 
 - new homes that match your criteria, with the top score ("2 new homes · top score 87");
 - a ruled-out home that dropped past your price-drop threshold;
 - a price drop on a home on your shortlist.
 
-The title is "Virtual Realtor: *search name*" and the message joins the parts with " · ". It contains counts, not addresses. Tapping it opens `APP_BASE_URL/searches/<id>`, so `APP_BASE_URL` must be an address your phone can reach. A failure to send is logged by the worker (`docker logs realtor-worker`) and does not fail the check.
+When a check finds none of these, it still sends "Check done · nothing new to report", so you can tell a quiet market from a stopped app. On ntfy that notice is low priority: it shows up without sound or vibration.
+
+The title is "Virtual Realtor: *search name*" and the message joins the parts with " · ". It contains counts, not addresses. Tapping it opens `APP_BASE_URL/searches/<id>`, so `APP_BASE_URL` must be an address your phone can reach. The worker logs every notification (`docker logs realtor-worker`): "NtfyNotifier sent the notification for search 1: …" when it goes out, "… failed to send the notification …" with the error when it does not (a failure does not fail the check), and "search 1 has no ntfy topic or email; nothing sent" when the search has no channel.
 
 **Push (ntfy).** Install the ntfy app, subscribe to a topic name of your choosing, and enter the same topic in the search's **ntfy topic** field. Make the name unguessable (for example `homes-k3v9x2qa7m`), because anyone who knows a topic on the public server can read it. To use your own ntfy server, set `NTFY_SERVER`.
 
-**Checking that notifications work.** The first check is silent and there is no test button, so test the channel yourself: subscribe to your topic in the ntfy app, then send a test message from any computer: `curl -d "test" ntfy.sh/<your-topic>` (with your own server, use its address). If it arrives, the app can reach you too. After that, the first real notification comes with the next check that finds a new matching home, which can take a day or more on a quiet search. For email, you can check the worker log (`docker logs realtor-worker`) for "failed to send" errors after a check that found something.
+**Checking that notifications work.** The first check is silent and there is no test button, so test the channel yourself: subscribe to your topic in the ntfy app, then send a test message from any computer: `curl -d "test" ntfy.sh/<your-topic>` (with your own server, use its address). If it arrives, the app can reach you too. After that, every check after the first sends a notification, even if it is only "nothing new to report". To confirm delivery, run `docker logs realtor-worker 2>&1 | grep notification`.
 
 **Email.** Set `SMTP_HOST` (and `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`) in `.env`, run `docker compose up -d`, then enter a recipient in the search's **Email** field. It can be used in addition to push. The subject is the title above; the body is the message and the link. The connection always uses STARTTLS (port 587); port 465 does not work. The email field is ignored when `SMTP_HOST` is empty.
 

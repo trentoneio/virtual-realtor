@@ -4,6 +4,9 @@ from realtor.notify.email import EmailNotifier
 from realtor.notify.ntfy import NtfyNotifier
 
 
+NOTHING_NEW_MESSAGE = "Check done · nothing new to report"
+
+
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
@@ -16,7 +19,7 @@ def build_summary(
     resurfaced: int,
     favorite_drops: int,
     base_url: str,
-) -> Summary | None:
+) -> Summary:
     parts: list[str] = []
     if new_matches > 0:
         parts.append(_plural(new_matches, "new home", "new homes"))
@@ -38,12 +41,11 @@ def build_summary(
                 "price drops on your shortlist",
             )
         )
-    if not parts:
-        return None
     return Summary(
         title=f"Virtual Realtor: {search_name}",
-        message=" · ".join(parts),
+        message=" · ".join(parts) or NOTHING_NEW_MESSAGE,
         click_url=f"{base_url}/searches/{search_id}",
+        quiet=not parts,
     )
 
 
